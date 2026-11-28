@@ -467,6 +467,24 @@ def ask_ai(prompt, *, model, provider, endpoint=None, key_env="OPENAI_API_KEY", 
 
 
 
+def enrollment_invitation(args, stream=None):
+    """Consume a one-use secret without passing it on the command line.
+
+    Positional arguments remain temporarily supported for compatibility but
+    are visible to other processes. New clients should use --stdin.
+    """
+    if args.stdin:
+        if args.invitation is not None:
+            raise ValueError("enroll_choose_stdin_or_argument")
+        source = sys.stdin if stream is None else stream
+        invitation = source.readline(2001).strip()
+    else:
+        invitation = args.invitation
+    if not isinstance(invitation, str) or not invitation.startswith("yas1:") or len(invitation) > 2000:
+        raise ValueError("enroll_invalid_or_missing_invitation")
+    return invitation
+
+
 def cli():
     p = argparse.ArgumentParser(prog="yasctl", description="YAS Control One - portable AI device router")
     sub = p.add_subparsers(dest="action", required=True)
@@ -478,7 +496,8 @@ def cli():
     invite.add_argument("--name", required=True)
     invite.add_argument("--seconds", type=int, default=180)
     enroll = sub.add_parser("enroll", help="On owner controller: redeem one-time device pairing invitation")
-    enroll.add_argument("invitation")
+    enroll.add_argument("invitation", nargs="?", help="Legacy: token visible in process arguments; prefer --stdin")
+    enroll.add_argument("--stdin", action="store_true", help="Read sensitive invitation from stdin, not process arguments")
     agent = sub.add_parser("agent", help="Internal protected macOS target agent")
     agent.add_argument("operation", choices=["serve", "worker"])
     ask = sub.add_parser("ask", help="Connect an Ollama/OpenAI-compatible tool-calling model")
@@ -519,7 +538,8 @@ def cli():
         return
     if args.action == "enroll":
         from enroll_agent import pair_invite
-        print(json.dumps(pair_invite(args.invitation), indent=2, ensure_ascii=False))
+        invitation = enrollment_invitation(args)
+        print(json.dumps(pair_invite(invitation), indent=2, ensure_ascii=False))
         return
     if args.action == "ask":
         ask_ai(args.prompt, model=args.model, provider=args.provider,
