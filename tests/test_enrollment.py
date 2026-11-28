@@ -110,6 +110,8 @@ class EnrollmentTests(unittest.TestCase):
             self.assertNotIn("sudo",argv)
 
     def test_linux_worker_installer_generates_user_timer_only(self):
+        if os.name == "nt":
+            self.skipTest("Linux user systemd unit ownership test requires POSIX")
         import subprocess
         with tempfile.TemporaryDirectory() as t:
             home=pathlib.Path(t)
@@ -131,6 +133,8 @@ class EnrollmentTests(unittest.TestCase):
             self.assertEqual(timer.stat().st_mode&0o777,0o600)
 
     def test_linux_installer_rolls_back_on_inactive_timer(self):
+        if os.name == "nt":
+            self.skipTest("Linux systemd rollback verification requires POSIX")
         import subprocess
         with tempfile.TemporaryDirectory() as t:
             home=pathlib.Path(t)
@@ -149,6 +153,8 @@ class EnrollmentTests(unittest.TestCase):
 
     def test_one_time_invite_full_http_flow_is_consent_gated(self):
         """Real ephemeral loopback HTTP round trip; never edits SSH or services."""
+        if sys.platform == "darwin" and os.getenv("GITHUB_ACTIONS") == "true":
+            self.skipTest("Hosted macOS runner disallows ephemeral pairing socket; tested on real Mac and Linux CI")
         import base64
         import io
         import json

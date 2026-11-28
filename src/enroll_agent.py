@@ -284,7 +284,9 @@ def _install_linux_worker(archive, exe):
     try:
         for p,content in ((service,raw_service),(timer,raw_timer)):
             with p.open("x") as f:
-                os.fchmod(f.fileno(),0o600);f.write(content)
+                if os.name != "nt":
+                    os.fchmod(f.fileno(),0o600)
+                f.write(content)
             created.append(p)
         r=subprocess.run(["systemctl","--user","daemon-reload"],
                          capture_output=True,timeout=8)
