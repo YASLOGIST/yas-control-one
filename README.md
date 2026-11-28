@@ -76,11 +76,13 @@ yasctl invite --name imac
 
 This opens a **temporary, Tailscale-bound local invitation service** (3-minute expiry). It displays a one-use `yas1:` code and waits for the device owner to authorize the new controller. The invitation contains a fresh 256-bit secret and the device's SSH host fingerprint. Do not share the code publicly.
 
-On the **controller**, paste the invitation into the **Add Device** field of YAS Control One, or run:
+On the **controller**, paste the invitation into the **Add Device** field of YAS Control One. For a safer Terminal workflow that keeps the temporary secret out of shell history and the process argument list, run:
 
 ```sh
-yasctl enroll 'yas1:PASTE_THE_CODE_HERE'
+yasctl enroll --stdin
 ```
+
+Paste the complete `yas1:` code on the next input line and press Enter. The older positional form remains temporarily available for compatibility, but **do not paste pairing secrets directly into the command line** because they can appear in process listings or shell history. GUI clients should pipe the invitation to stdin rather than pass it as a process argument.
 
 On the target, inspect the controller SSH public key and press **Allow Once**. The target then installs a restricted *forced-command* SSH key and a normal-user macOS LaunchAgent or Linux systemd user timer (10-second polling) without root privileges. The controller validates the host fingerprint and the remote agent, and registers the device only after those checks pass. The initial SSH pairing and agent installation therefore require no manual editing of `authorized_keys` or host-key files.
 
