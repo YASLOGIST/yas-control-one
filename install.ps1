@@ -1,7 +1,13 @@
 # YAS Control One portable installer for Windows PowerShell.
 # Requires Python 3.9+ through py -3 or python. No Administrator rights.
 $ErrorActionPreference = 'Stop'
-$base = 'https://raw.githubusercontent.com/YASLOGIST/yas-control-one/main'
+# Freeze both archive and digest to the same immutable Git commit.
+$rev = $env:YASCTL_RELEASE_COMMIT
+if ([string]::IsNullOrWhiteSpace($rev)) {
+  $rev = (Invoke-RestMethod -Uri 'https://api.github.com/repos/YASLOGIST/yas-control-one/commits/main').sha
+}
+if ($rev -notmatch '^[0-9a-f]{40}$') { throw 'Invalid release commit SHA.' }
+$base = "https://raw.githubusercontent.com/YASLOGIST/yas-control-one/$rev"
 $root = Join-Path $env:LOCALAPPDATA 'YASControlOne'
 $bin = Join-Path $root 'bin'
 $shim = Join-Path $bin 'yasctl.cmd'

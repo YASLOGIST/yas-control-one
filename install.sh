@@ -2,7 +2,17 @@
 # YAS Control One — public portable CLI installer for macOS and Linux.
 # Requirements: Python 3.9+, curl, sha256sum/shasum. No root/sudo.
 set -eu
-REPO="https://raw.githubusercontent.com/YASLOGIST/yas-control-one/main"
+# Resolve a single immutable commit for code and checksum. This prevents
+# mismatched CDN cache versions during rapid release deployments.
+REV="${YASCTL_RELEASE_COMMIT:-}"
+if [ -z "$REV" ]; then
+  REV=$(curl --proto '=https' --tlsv1.2 -fsSL     "https://api.github.com/repos/YASLOGIST/yas-control-one/commits/main"     | python3 -c 'import sys,json;print(json.load(sys.stdin)["sha"])')
+fi
+case "$REV" in
+  *[!0123456789abcdef]*|"") echo "Invalid release SHA" >&2; exit 1 ;;
+esac
+[ "${#REV}" -eq 40 ] || { echo "Invalid release SHA length" >&2; exit 1; }
+REPO="https://raw.githubusercontent.com/YASLOGIST/yas-control-one/$REV"
 if ! command -v python3 >/dev/null 2>&1; then
   echo "Python 3.9+ is required. Install Python, then retry." >&2
   exit 1

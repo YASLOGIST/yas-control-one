@@ -27,12 +27,16 @@ jobs:
       - name: Install from public repository (POSIX)
         if: runner.os != 'Windows'
         shell: bash
+        env:
+          YASCTL_RELEASE_COMMIT: ${{ github.sha }}
         run: |
           sh ./install.sh
           "$HOME/.local/bin/yasctl" version
       - name: Install from public repository (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          YASCTL_RELEASE_COMMIT: ${{ github.sha }}
         run: |
           ./install.ps1
           & "$env:LOCALAPPDATA\YASControlOne\bin\yasctl.cmd" version
