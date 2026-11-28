@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.5.0
+# YAS Control One Portable v0.6.0
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -58,11 +58,17 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
 
-## One-code device enrollment on macOS
+## One-code device enrollment on macOS and graphical Linux
 
-First, install this same portable CLI on the **target** Mac. The target Mac must already have Tailscale connected and **Remote Login (SSH)** enabled with its owner's authorization. The installer does not grant administrator rights or enable Remote Login automatically.
+First, install this same portable CLI on the **target** Mac or graphical Linux workstation. The target must already have Tailscale connected and **Remote Login (SSH)** enabled with its owner's authorization. The installer does not grant administrator rights or enable Remote Login automatically.
+**Linux target requirements:** an interactive graphical desktop with \`zenity\`,
+a working \`systemctl --user\` (systemd user manager), and SSH server already
+enabled by the owner. The Linux agent runs as that ordinary user with a 10-second
+systemd timer. Headless/unavailable GUI approval is **denied**. These prerequisites
+are not silently installed or elevated by YAS Control One.
 
-On the **target Mac**, run:
+
+On the **target Mac/Linux workstation**, run:
 
 ```sh
 yasctl invite --name imac
@@ -70,13 +76,13 @@ yasctl invite --name imac
 
 This opens a **temporary, Tailscale-bound local invitation service** (3-minute expiry). It displays a one-use `yas1:` code and waits for the device owner to authorize the new controller. The invitation contains a fresh 256-bit secret and the device's SSH host fingerprint. Do not share the code publicly.
 
-On the **controller Mac**, paste the invitation into the **Add Device** field of YAS Control One, or run:
+On the **controller**, paste the invitation into the **Add Device** field of YAS Control One, or run:
 
 ```sh
 yasctl enroll 'yas1:PASTE_THE_CODE_HERE'
 ```
 
-On the target, inspect the controller SSH public key and press **Allow Once**. The target then installs a restricted *forced-command* SSH key and a normal-user macOS LaunchAgent (10-second polling) without root privileges. The controller validates the host fingerprint and the remote agent, and registers the device only after those checks pass. The initial SSH pairing and agent installation therefore require no manual editing of `authorized_keys` or host-key files.
+On the target, inspect the controller SSH public key and press **Allow Once**. The target then installs a restricted *forced-command* SSH key and a normal-user macOS LaunchAgent or Linux systemd user timer (10-second polling) without root privileges. The controller validates the host fingerprint and the remote agent, and registers the device only after those checks pass. The initial SSH pairing and agent installation therefore require no manual editing of `authorized_keys` or host-key files.
 
 ```sh
 yasctl devices
@@ -105,7 +111,11 @@ This is an advanced fallback, not the normal onboarding route.
 - **Remote command protocol:** MacBook Pro → iMac authenticated SSH; submission, GUI approval request and denial tested.
 - **MacBook GUI/AI Hands:** available separately in the full local YAS Control One installation.
 - **Windows:** installer and CLI provided; full local and remote acceptance **not yet verified**.
-- **Device agent onboarding:** invitation + consent-gated install implemented for macOS; physical-device approval acceptance remains required. Linux and Windows target-agent onboarding not yet supported.
+- **Device agent onboarding:** consent-gated installer implemented for macOS
+and graphical Linux with systemd+zenity. iMac GUI-prompt and explicit denial
+were verified on a real device. Linux agent execution and service installation
+were unit-tested but not yet accepted on a physical Linux target.
+Windows remains a portable controller, not a supported target agent.
 
 ## Design
 

@@ -6,6 +6,8 @@ and a physical Allow Once on target are required. Never publish the invite.
 No root, no SSH server configuration changes, no external relay service.
 """
 import base64
+import html
+import shutil
 import hashlib
 import http.server
 import ipaddress
@@ -144,9 +146,22 @@ def serve():
         return 2
 
 def owner_approves(command, *, title="YAS Control One"):
-    if sys.platform!="darwin":
+    # Never let unattended/headless targets approve commands.
+    if len(command)>650 or not isinstance(command,str):
         return False
-    if len(command)>650:
+    if sys.platform=="linux":
+        if not shutil.which("zenity") or not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+            return False
+        try:
+            # Escape Pango/markup to display the requested command verbatim.
+            message=html.escape(command,quote=True)
+            r=subprocess.run(["zenity","--question","--title=YAS Control One | Device Consent",
+                 "--text="+message,"--ok-label=Allow Once","--cancel-label=Deny",
+                 "--timeout=35"],stdin=subprocess.DEVNULL,capture_output=True,timeout=43)
+            return r.returncode==0
+        except (OSError,subprocess.TimeoutExpired):
+            return False
+    if sys.platform!="darwin":
         return False
     script=('on run argv\ntry\n'
       'display dialog (item 1 of argv) with title "YAS Control One | Owner Approval" '
@@ -163,8 +178,8 @@ def owner_approves(command, *, title="YAS Control One"):
 
 def worker_once():
     """No interrupted task is automatically replayed; macOS user-session agent."""
-    if sys.platform != "darwin":
-        raise ValueError("agent_worker_macos_only")
+    if sys.platform not in ("darwin","linux"):
+        raise ValueError("agent_worker_requires_macos_or_linux")
     import fcntl
     os.umask(0o077)
     _agent_config()
@@ -197,7 +212,8 @@ def worker_once():
                 return {"worker":"DENIED","id":p.stem}
             r["state"]="RUNNING";_write_json(p,r)
             try:
-                op=subprocess.run(["/bin/zsh","-c",r["command"]],cwd=str(Path.home()),
+                shell="/bin/zsh" if sys.platform=="darwin" else "/bin/sh"
+                op=subprocess.run([shell,"-c",r["command"]],cwd=str(Path.home()),
                                   stdin=subprocess.DEVNULL,capture_output=True,timeout=25)
                 r["exit_code"]=op.returncode
                 r["stdout"]=op.stdout[:MAX_LOG].decode("utf8","replace")
@@ -239,9 +255,59 @@ def _source_allowed(ip):
     try:return ipaddress.ip_address(ip) in ipaddress.ip_network("100.64.0.0/10")
     except ValueError:return False
 
+def _install_linux_worker(archive, exe):
+    """Install a user-owned, periodic systemd timer. No root service or sudo."""
+    if not shutil.which("systemctl"):
+        raise ValueError("systemd_user_manager_unavailable")
+    if not shutil.which("zenity") or not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+        raise ValueError("linux_gui_approval_unavailable")
+    # Import GUI session variables so the user service can display consent.
+    subprocess.run(["systemctl","--user","import-environment",
+                    "DISPLAY","WAYLAND_DISPLAY","DBUS_SESSION_BUS_ADDRESS","XAUTHORITY"],
+                   stdin=subprocess.DEVNULL,capture_output=True,timeout=6)
+    unitdir=Path.home()/".config/systemd/user"
+    unitdir.mkdir(parents=True,exist_ok=True)
+    if unitdir.is_symlink():raise ValueError("unsafe_unit_dir")
+    service=unitdir/"yas-control-one-agent.service"
+    timer=unitdir/"yas-control-one-agent.timer"
+    if service.exists() or timer.exists():
+        raise ValueError("linux_agent_unit_already_exists")
+    # systemd parses quoted ExecStart arguments without invoking a shell.
+    launch='ExecStart="'+str(exe).replace('\\','\\\\').replace('"','\\"')+'" "'+str(archive).replace('\\','\\\\').replace('"','\\"')+'" agent worker'
+    raw_service=("[Unit]\nDescription=YAS Control One consent-gated device agent\n"
+      "[Service]\nType=oneshot\nNoNewPrivileges=yes\n"
+      "UMask=0077\n"+launch+"\n")
+    raw_timer=("[Unit]\nDescription=Poll YAS Control One approved requests\n"
+      "[Timer]\nOnStartupSec=10s\nOnUnitInactiveSec=10s\n"
+      "Unit=yas-control-one-agent.service\n[Install]\nWantedBy=timers.target\n")
+    created=[]
+    try:
+        for p,content in ((service,raw_service),(timer,raw_timer)):
+            with p.open("x") as f:
+                os.fchmod(f.fileno(),0o600);f.write(content)
+            created.append(p)
+        r=subprocess.run(["systemctl","--user","daemon-reload"],
+                         capture_output=True,timeout=8)
+        if r.returncode:raise ValueError("systemd_reload_failed")
+        r=subprocess.run(["systemctl","--user","enable","--now",timer.name],
+                         capture_output=True,timeout=8)
+        if r.returncode:raise ValueError("systemd_timer_failed")
+        r=subprocess.run(["systemctl","--user","is-active","--quiet",timer.name],
+                         capture_output=True,timeout=6)
+        if r.returncode:raise ValueError("systemd_timer_not_active")
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        subprocess.run(["systemctl","--user","disable","--now",timer.name],
+                       capture_output=True,timeout=5)
+        for p in created:
+            if p.exists():p.unlink()
+        subprocess.run(["systemctl","--user","daemon-reload"],
+                       capture_output=True,timeout=5)
+        raise ValueError("linux_agent_install_failed")
+    return str(timer)
+
 def _install_worker():
-    if sys.platform!="darwin":
-        raise ValueError("automatic_device_agent_requires_macos")
+    if sys.platform not in ("darwin","linux"):
+        raise ValueError("automatic_device_agent_requires_macos_or_linux")
     import plistlib
     conf=root()/"agent.json"
     _private_file(conf)
@@ -249,6 +315,8 @@ def _install_worker():
     archive=Path(sys.argv[0]).resolve()
     if archive.suffix!=".pyz":
         raise ValueError("agent_must_run_from_installed_pyz")
+    if sys.platform=="linux":
+        return _install_linux_worker(archive,exe)
     plist=Path.home()/"Library/LaunchAgents/com.yaslogist.control-one.portable-agent.plist"
     plist.parent.mkdir(exist_ok=True,parents=True)
     if not plist.exists():
@@ -312,8 +380,13 @@ def _authorize_controller(pubkey,source_ip,device):
     return {"ok":True,"device":device,"restriction":"forced_ssh_only","owner_approved":True}
 
 def invite(name, *, duration=180):
-    if sys.platform!="darwin":
-        raise ValueError("agent_invite_currently_macos_only")
+    if sys.platform not in ("darwin","linux"):
+        raise ValueError("agent_invite_requires_macos_or_linux")
+    if sys.platform=="linux":
+        if not shutil.which("systemctl") or not shutil.which("zenity") or not (
+                os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+            raise ValueError("linux_target_requires_desktop_zenity_systemd")
+    
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}",name):
         raise ValueError("invalid_device_name")
     if duration<60 or duration>300:raise ValueError("invalid_invite_ttl")

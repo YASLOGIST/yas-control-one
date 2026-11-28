@@ -32,7 +32,7 @@ class EnrollmentTests(unittest.TestCase):
                 self.assertFalse(json.loads(output.getvalue())["ok"])
 
     def test_agent_requires_explicit_approval(self):
-        if sys.platform!="darwin":self.skipTest("macOS user-level agent")
+        if sys.platform not in ("darwin","linux"):self.skipTest("POSIX user-level agent")
         with tempfile.TemporaryDirectory() as t,patch.object(agent,"root",return_value=pathlib.Path(t)):
             p=pathlib.Path(t)
             agent._write_json(p/"agent.json",{"device":"testimac"})
@@ -49,7 +49,7 @@ class EnrollmentTests(unittest.TestCase):
             self.assertEqual(agent._read_ticket(tid)["state"],"DENIED")
 
     def test_expiration_no_shell(self):
-        if sys.platform!="darwin":self.skipTest("macOS user-level agent")
+        if sys.platform not in ("darwin","linux"):self.skipTest("POSIX user-level agent")
         with tempfile.TemporaryDirectory() as t,patch.object(agent,"root",return_value=pathlib.Path(t)):
             p=pathlib.Path(t)
             agent._write_json(p/"agent.json",{"device":"testimac"})
@@ -63,7 +63,7 @@ class EnrollmentTests(unittest.TestCase):
             consent.assert_not_called()
 
     def test_worker_success_only_on_simulated_consent(self):
-        if sys.platform!="darwin":self.skipTest("macOS user-level agent")
+        if sys.platform not in ("darwin","linux"):self.skipTest("POSIX user-level agent")
         with tempfile.TemporaryDirectory() as t,patch.object(agent,"root",return_value=pathlib.Path(t)):
             p=pathlib.Path(t);agent._write_json(p/"agent.json",{"device":"testimac"})
             tid="c"*32
@@ -89,6 +89,122 @@ class EnrollmentTests(unittest.TestCase):
                     rc=agent.serve()
                 self.assertEqual(rc,2)
                 self.assertFalse(json.loads(output.getvalue())["ok"])
+
+    def test_linux_consent_denies_without_gui(self):
+        with patch.object(sys,"platform","linux"), \
+             patch.object(agent.shutil,"which",return_value=None), \
+             patch.object(agent.subprocess,"run") as runner:
+            self.assertFalse(agent.owner_approves("printf test"))
+            runner.assert_not_called()
+
+    def test_linux_approval_escapes_markdown_and_requires_zenity(self):
+        import subprocess
+        with patch.object(sys,"platform","linux"), \
+             patch.dict(os.environ,{"DISPLAY":":0"}), \
+             patch.object(agent.shutil,"which",return_value="/usr/bin/zenity"), \
+             patch.object(agent.subprocess,"run",return_value=subprocess.CompletedProcess([],0)) as runner:
+            self.assertTrue(agent.owner_approves("echo <sensitive>"))
+            argv=runner.call_args.args[0]
+            self.assertIn("--text=echo &lt;sensitive&gt;",argv)
+            self.assertIn("--cancel-label=Deny",argv)
+            self.assertNotIn("sudo",argv)
+
+    def test_linux_worker_installer_generates_user_timer_only(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as t:
+            home=pathlib.Path(t)
+            with patch.object(sys,"platform","linux"), \
+                 patch.object(pathlib.Path,"home",return_value=home), \
+                 patch.dict(os.environ,{"DISPLAY":":0"}), \
+                 patch.object(agent.shutil,"which",return_value="/usr/bin/test"), \
+                 patch.object(agent.subprocess,"run",return_value=subprocess.CompletedProcess([],0)) as runner:
+                result=agent._install_linux_worker(home/"agent.pyz",pathlib.Path("/usr/bin/python3"))
+            service=home/".config/systemd/user/yas-control-one-agent.service"
+            timer=home/".config/systemd/user/yas-control-one-agent.timer"
+            self.assertEqual(pathlib.Path(result),timer)
+            self.assertIn("NoNewPrivileges=yes",service.read_text())
+            self.assertIn("agent worker",service.read_text())
+            self.assertIn("OnUnitInactiveSec=10s",timer.read_text())
+            cmds=[c.args[0] for c in runner.call_args_list]
+            self.assertTrue(all(x[0]=="systemctl" and x[1]=="--user" for x in cmds))
+            self.assertEqual(service.stat().st_mode&0o777,0o600)
+            self.assertEqual(timer.stat().st_mode&0o777,0o600)
+
+    def test_linux_installer_rolls_back_on_inactive_timer(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as t:
+            home=pathlib.Path(t)
+            def run(argv,**kwargs):
+                failed=(argv[:3]==["systemctl","--user","is-active"])
+                return subprocess.CompletedProcess(argv,1 if failed else 0)
+            with patch.object(sys,"platform","linux"), \
+                 patch.object(pathlib.Path,"home",return_value=home), \
+                 patch.dict(os.environ,{"DISPLAY":":0"}), \
+                 patch.object(agent.shutil,"which",return_value="/usr/bin/test"), \
+                 patch.object(agent.subprocess,"run",side_effect=run):
+                with self.assertRaises(ValueError):
+                    agent._install_linux_worker(home/"agent.pyz",pathlib.Path("/usr/bin/python3"))
+            self.assertFalse((home/".config/systemd/user/yas-control-one-agent.timer").exists())
+            self.assertFalse((home/".config/systemd/user/yas-control-one-agent.service").exists())
+
+    def test_one_time_invite_full_http_flow_is_consent_gated(self):
+        """Real ephemeral loopback HTTP round trip; never edits SSH or services."""
+        import base64
+        import io
+        import json
+        import re
+        import threading
+        import urllib.request
+        import urllib.error
+        from contextlib import redirect_stdout, ExitStack
+        out=io.StringIO()
+        outcome=[]
+        public_key="ssh-ed25519 "+"A"*64+" owner-test-key"
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(sys,"platform","linux"))
+            stack.enter_context(patch.dict(os.environ,{"DISPLAY":":0"}))
+            stack.enter_context(patch.object(sys,"argv",["/tmp/test-no-device.pyz"]))
+            stack.enter_context(patch.object(agent.shutil,"which",return_value="/usr/bin/mock"))
+            stack.enter_context(patch.object(agent,"_tailscale_ipv4",return_value="127.0.0.1"))
+            stack.enter_context(patch.object(agent,"_ssh_host_key",return_value="SHA256:"+"A"*43))
+            stack.enter_context(patch.object(agent,"_source_allowed",
+                                              side_effect=lambda ip:ip=="127.0.0.1"))
+            consent=stack.enter_context(patch.object(agent,"owner_approves",return_value=True))
+            installer=stack.enter_context(patch.object(agent,"_authorize_controller",
+                 return_value={"ok":True,"device":"testmac","restriction":"forced_ssh_only",
+                               "owner_approved":True}))
+            stack.enter_context(redirect_stdout(out))
+            thread=threading.Thread(
+                target=lambda:outcome.append(agent.invite("testmac",duration=60)),daemon=True)
+            thread.start()
+            deadline=time.monotonic()+4
+            match=None
+            while time.monotonic()<deadline:
+                match=re.search(r"yas1:[A-Za-z0-9_-]+",out.getvalue())
+                if match:break
+                time.sleep(0.02)
+            self.assertIsNotNone(match,"invite_listening")
+            code=match.group(0)
+            raw=base64.urlsafe_b64decode(code[5:]+"="*(-len(code[5:])%4))
+            invite=json.loads(raw.decode())
+            self.assertEqual(invite["device"],"testmac")
+            self.assertEqual(invite["host"],"127.0.0.1")
+            self.assertGreaterEqual(len(invite["token"]),35)
+            url=f"http://127.0.0.1:{invite['port']}/yas-enroll"
+            opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            wrong=json.dumps({"token":"not-a-valid-invite","pubkey":public_key}).encode()
+            with self.assertRaises(urllib.error.HTTPError) as denied:
+                opener.open(urllib.request.Request(url,wrong,method="POST"),timeout=3)
+            self.assertEqual(denied.exception.code,403)
+            consent.assert_not_called()
+            approved=json.dumps({"token":invite["token"],"pubkey":public_key}).encode()
+            with opener.open(urllib.request.Request(url,approved,method="POST"),timeout=3) as response:
+                self.assertTrue(json.loads(response.read().decode())["ok"])
+            thread.join(timeout=4)
+            self.assertFalse(thread.is_alive(),"temporary_listener_closed_after_pairing")
+            self.assertEqual(outcome,[True])
+            consent.assert_called_once()
+            installer.assert_called_once_with(public_key,"127.0.0.1","testmac")
 
     def test_authorization_never_for_non_tailnet_ip(self):
         with patch.object(agent,"root") as root:
