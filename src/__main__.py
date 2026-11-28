@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 PROTOCOL = "2025-11-25"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,249}\Z")
@@ -474,6 +474,13 @@ def cli():
     sub.add_parser("mcp")
     sub.add_parser("version")
     sub.add_parser("config")
+    invite = sub.add_parser("invite", help="On target Mac: generate short-lived, consent-gated Tailscale pairing invitation")
+    invite.add_argument("--name", required=True)
+    invite.add_argument("--seconds", type=int, default=180)
+    enroll = sub.add_parser("enroll", help="On owner controller: redeem one-time device pairing invitation")
+    enroll.add_argument("invitation")
+    agent = sub.add_parser("agent", help="Internal protected macOS target agent")
+    agent.add_argument("operation", choices=["serve", "worker"])
     ask = sub.add_parser("ask", help="Connect an Ollama/OpenAI-compatible tool-calling model")
     ask.add_argument("prompt")
     ask.add_argument("--model", default="qwen2.5-coder:7b")
@@ -498,6 +505,21 @@ def cli():
     args = p.parse_args()
     if args.action == "mcp":
         serve_mcp()
+        return
+    if args.action == "agent":
+        from enroll_agent import serve, worker_once
+        if args.operation == "serve":
+            sys.exit(serve())
+        print(json.dumps(worker_once()))
+        return
+    if args.action == "invite":
+        from enroll_agent import invite as issue_invitation
+        if not issue_invitation(args.name, duration=args.seconds):
+            sys.exit(2)
+        return
+    if args.action == "enroll":
+        from enroll_agent import pair_invite
+        print(json.dumps(pair_invite(args.invitation), indent=2, ensure_ascii=False))
         return
     if args.action == "ask":
         ask_ai(args.prompt, model=args.model, provider=args.provider,

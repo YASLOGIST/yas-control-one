@@ -14,7 +14,7 @@ spec.loader.exec_module(yas)
 class PortableTests(unittest.TestCase):
     def test_version_registry(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"YASCTL_CONFIG_DIR": tmp}):
-            self.assertEqual(yas.VERSION, "0.4.0")
+            self.assertEqual(yas.VERSION, "0.5.0")
             self.assertEqual(yas.list_devices()[0]["device"], "local")
 
     def test_mcp_handshake_tools(self):
@@ -95,10 +95,10 @@ class PortableTests(unittest.TestCase):
         text={"message":{"role":"assistant","content":"The action was denied by the owner."}}
         with patch.object(yas.urllib.request,"urlopen",side_effect=[Response(tool),Response(text)]), \
              patch.object(yas,"consent_local",return_value=False), \
-             patch.object(yas,"run_local",wraps=yas.run_local) as local:
+             patch.object(yas.subprocess,"run") as shell:
             with redirect_stdout(io.StringIO()) as output:
                 yas.ask_ai("Try the safe command",model="test",provider="ollama")
-        local.assert_called_once_with("printf NEVER_EXECUTE")
+        shell.assert_not_called()
         self.assertIn("DENIED",output.getvalue())
 
     def test_provider_requires_secure_endpoint(self):

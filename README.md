@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.4.0
+# YAS Control One Portable v0.5.0
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -58,35 +58,54 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
 
-## Device enrollment and execution
+## One-code device enrollment on macOS
 
-Pairing is explicit, authenticated, and separate from installation. The target must already be running a compatible **restricted SSH forced-command agent**, with your owner public key authorized on that device, and its host fingerprint independently verified.
+First, install this same portable CLI on the **target** Mac. The target Mac must already have Tailscale connected and **Remote Login (SSH)** enabled with its owner's authorization. The installer does not grant administrator rights or enable Remote Login automatically.
+
+On the **target Mac**, run:
 
 ```sh
-yasctl pair imac --host TAILSCALE_IP --user DEVICE_USERNAME --identity ~/.ssh/YOUR_PRIVATE_KEY --fingerprint SHA256:TRUSTED_HOST_FINGERPRINT
+yasctl invite --name imac
+```
+
+This opens a **temporary, Tailscale-bound local invitation service** (3-minute expiry). It displays a one-use `yas1:` code and waits for the device owner to authorize the new controller. The invitation contains a fresh 256-bit secret and the device's SSH host fingerprint. Do not share the code publicly.
+
+On the **controller Mac**, paste the invitation into the **Add Device** field of YAS Control One, or run:
+
+```sh
+yasctl enroll 'yas1:PASTE_THE_CODE_HERE'
+```
+
+On the target, inspect the controller SSH public key and press **Allow Once**. The target then installs a restricted *forced-command* SSH key and a normal-user macOS LaunchAgent (10-second polling) without root privileges. The controller validates the host fingerprint and the remote agent, and registers the device only after those checks pass. The initial SSH pairing and agent installation therefore require no manual editing of `authorized_keys` or host-key files.
+
+```sh
 yasctl devices
 yasctl status imac
 yasctl run imac 'printf hello'
 ```
 
-The target agent receives a **pending request**, shows the exact requested command to the local device owner, and requires *Allow Once*. Only then does the agent execute with the device user's existing privileges and return an output/result. Denial, expiration and interrupted states are reported as such.
+**Every subsequent remote command still requires its own Allow Once on the target.** The one-time pairing approval does not authorize unattended execution. Each request has its own ticket, deadline and result; failure or denial cannot be interpreted as success.
 
-To poll a ticket explicitly:
+The macOS target's invitation listener binds to its Tailscale IPv4 address (not public LAN); controller HTTP proxy use is disabled for pairing. Tailscale WireGuard provides in-network encryption. A pairing invitation is sensitive: anyone with that code who can reach the device over your tailnet can request enrollment, but the device owner must still approve it locally.
+
+## Manual enrollment fallback
+
+The previous explicit SSH method remains available for already-configured, restricted agents:
 
 ```sh
-yasctl result imac TICKET_ID
+yasctl pair imac --host TAILSCALE_IP --user DEVICE_USERNAME --identity ~/.ssh/YOUR_PRIVATE_KEY --fingerprint SHA256:TRUSTED_HOST_FINGERPRINT
 ```
 
-No root privileges, credential sharing, automatic SSH host-key trust, system-protection bypass, or unreviewed remote command execution are part of this client. Device-side approval is implemented in the YAS Control One iMac pilot; an installer and verified agent acceptance for arbitrary new macOS/Linux/Windows targets are still outstanding. Do not claim arbitrary-device control until each target is actually enrolled.
+This is an advanced fallback, not the normal onboarding route.
 
 ## Current acceptance scope
 
-- **Portable CLI:** Python 3.9/3.14 tested on MacBook Pro.
+- **Portable CLI:** Python 3.9/3.14 tested on MacBook Pro; six GitHub Actions cross-platform acceptance jobs.
 - **MCP:** handshake, tools and safety rejection tested.
 - **Remote command protocol:** MacBook Pro → iMac authenticated SSH; submission, GUI approval request and denial tested.
 - **MacBook GUI/AI Hands:** available separately in the full local YAS Control One installation.
 - **Windows:** installer and CLI provided; full local and remote acceptance **not yet verified**.
-- **General remote agent bootstrap:** not included in this public package yet.
+- **Device agent onboarding:** invitation + consent-gated install implemented for macOS; physical-device approval acceptance remains required. Linux and Windows target-agent onboarding not yet supported.
 
 ## Design
 
