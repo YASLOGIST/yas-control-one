@@ -59,7 +59,8 @@ def _write_json(p, obj, *, exclusive=False):
         fd,tmp=tempfile.mkstemp(prefix=".yas-agent-",dir=str(p.parent))
         try:
             with os.fdopen(fd,"w") as f:
-                os.fchmod(f.fileno(),0o600)
+                if os.name != "nt":
+                    os.fchmod(f.fileno(),0o600)
                 json.dump(obj,f,separators=(",",":"))
                 f.flush();os.fsync(f.fileno())
             os.replace(tmp,p)
