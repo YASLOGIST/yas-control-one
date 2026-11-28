@@ -2,6 +2,8 @@ name: Portable CLI acceptance
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +22,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Python unit tests
         run: python -m unittest discover -s tests -v
+      - name: Rebuild and verify stdin enrollment from source
+        run: |
+          python -m zipapp src -o yasctl-source-check.pyz -p python3 --compress
+          python -c "import subprocess,sys; output=subprocess.check_output([sys.executable,'yasctl-source-check.pyz','enroll','--help'],text=True); assert '--stdin' in output"
       - name: Portable artifact starts
         run: python yasctl.pyz version
       - name: Portable MCP tools
@@ -28,7 +34,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         env:
-          YASCTL_RELEASE_COMMIT: ${{ github.sha }}
+          YASCTL_RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           sh ./install.sh
           "$HOME/.local/bin/yasctl" version
@@ -36,7 +42,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          YASCTL_RELEASE_COMMIT: ${{ github.sha }}
+          YASCTL_RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           ./install.ps1
           & "$env:LOCALAPPDATA\YASControlOne\bin\yasctl.cmd" version
