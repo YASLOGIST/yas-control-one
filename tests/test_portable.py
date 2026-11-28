@@ -95,10 +95,10 @@ class PortableTests(unittest.TestCase):
         text={"message":{"role":"assistant","content":"The action was denied by the owner."}}
         with patch.object(yas.urllib.request,"urlopen",side_effect=[Response(tool),Response(text)]), \
              patch.object(yas,"consent_local",return_value=False), \
-             patch.object(yas.subprocess,"run") as shell:
+             patch.object(yas,"run_local",wraps=yas.run_local) as local:
             with redirect_stdout(io.StringIO()) as output:
                 yas.ask_ai("Try the safe command",model="test",provider="ollama")
-        shell.assert_not_called()
+        local.assert_called_once_with("printf NEVER_EXECUTE")
         self.assertIn("DENIED",output.getvalue())
 
     def test_provider_requires_secure_endpoint(self):

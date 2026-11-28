@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
         python-version: ['3.9', '3.12']
     runs-on: ${{ matrix.os }}
     steps:
@@ -24,3 +24,15 @@ jobs:
         run: python yasctl.pyz version
       - name: Portable MCP tools
         run: python yasctl.pyz config
+      - name: Install from public repository (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          sh ./install.sh
+          "$HOME/.local/bin/yasctl" version
+      - name: Install from public repository (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./install.ps1
+          & "$env:LOCALAPPDATA\YASControlOne\bin\yasctl.cmd" version
