@@ -17,6 +17,33 @@ class PortableTests(unittest.TestCase):
             self.assertEqual(yas.VERSION, "0.6.0")
             self.assertEqual(yas.list_devices()[0]["device"], "local")
 
+    def test_secret_pairing_invitation_through_stdin(self):
+        import io
+        from types import SimpleNamespace
+        secret = "yas1:" + "A" * 100
+        args = SimpleNamespace(stdin=True, invitation=None)
+        self.assertEqual(yas.enrollment_invitation(args, io.StringIO(secret + "\n")), secret)
+        self.assertNotIn(secret, ["yasctl", "enroll", "--stdin"])
+
+    def test_secret_pairing_rejects_ambiguous_or_invalid_input(self):
+        import io
+        from types import SimpleNamespace
+        for value in ("", "wrong-secret", "yas1:" + "X" * 2000):
+            with self.assertRaises(ValueError):
+                yas.enrollment_invitation(SimpleNamespace(stdin=True, invitation=None),
+                                          io.StringIO(value + "\n"))
+        with self.assertRaisesRegex(ValueError, "enroll_choose_stdin_or_argument"):
+            yas.enrollment_invitation(SimpleNamespace(stdin=True, invitation="yas1:legacy"),
+                                      io.StringIO("yas1:secret\n"))
+        with self.assertRaises(ValueError):
+            yas.enrollment_invitation(SimpleNamespace(stdin=False, invitation=None))
+
+    def test_legacy_pairing_argument_kept_for_compatibility(self):
+        from types import SimpleNamespace
+        secret = "yas1:" + "B" * 70
+        self.assertEqual(yas.enrollment_invitation(
+            SimpleNamespace(stdin=False, invitation=secret)), secret)
+
     def test_mcp_handshake_tools(self):
         r = yas.rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertEqual(r["result"]["serverInfo"]["name"], "yas-control-one-portable")
