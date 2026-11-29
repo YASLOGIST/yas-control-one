@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.8.2
+# YAS Control One Portable v0.8.3
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -57,6 +57,14 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 ```
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
+
+## v0.8.3 — No-response is not denial
+
+macOS consent now returns an explicit `TIMEOUT` when the 35-second
+AppleScript dialog expires. The protected diagnostic audit classifies
+this as `EXPIRED` with reason `OSASCRIPT_TIMEOUT`. An actual click
+on Deny remains `DENY`; only a deliberate Allow Once may authorize
+enrollment. Neither expiry nor denial installs a controller key.
 
 ## v0.8.2 — Evidence-backed consent diagnostics
 

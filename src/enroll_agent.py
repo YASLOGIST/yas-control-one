@@ -223,7 +223,7 @@ def owner_approves(command, *, title="YAS Control One", pairing=False):
       'activate\n'
       'set response to display dialog (item 1 of argv) with title "YAS Control One | Owner Approval" '
       'buttons {"Deny", "Allow Once"} default button "Deny" cancel button "Deny" giving up after 35\n'
-      'if gave up of response then return "DENIED"\n'
+      'if gave up of response then return "TIMEOUT"\n'
       'if button returned of response is "Allow Once" then return "ALLOW"\n'
       'on error errMessage number errNumber\nreturn "ERROR:" & (errNumber as string)\nend try\nend run')
     try:
@@ -237,6 +237,8 @@ def owner_approves(command, *, title="YAS Control One", pairing=False):
             note("SCRIPT_ERROR","OSASCRIPT_NONZERO")
         elif reply=="DENIED":
             note("DENY")
+        elif reply=="TIMEOUT":
+            note("EXPIRED", "OSASCRIPT_TIMEOUT")
         elif reply.startswith("ERROR:"):
             note("SCRIPT_ERROR","APPLE_SCRIPT_ERROR")
         else:
