@@ -219,7 +219,7 @@ def poll(device, ticket):
         raise ValueError("invalid_ticket")
     result = device_request(device, "yas-one result " + ticket)
     if result.get("id") != ticket or result.get("state") not in (
-        "PENDING", "PROMPTING", "RUNNING", "DONE", "DENIED", "EXPIRED", "INTERRUPTED"
+        "PENDING", "PROMPTING", "RUNNING", "DONE", "DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED"
     ):
         raise ValueError("remote_result_invalid")
     return result
@@ -229,7 +229,7 @@ def wait(device, ticket, seconds=100):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         result = poll(device, ticket)
-        if result["state"] in {"DONE", "DENIED", "EXPIRED", "INTERRUPTED"}:
+        if result["state"] in {"DONE", "DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED"}:
             return result
         time.sleep(2)
     return {"ok": True, "device": device, "id": ticket, "state": "UNCONFIRMED_TIMEOUT"}
@@ -359,7 +359,7 @@ def rpc(message):
             else:
                 raise ValueError("unknown_or_invalid_tool")
             result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}],
-                      "isError": False}
+                      "isError": bool(name == "yas_request_unpair" and value.get("ok") is False)}
         else:
             return {"jsonrpc": "2.0", "id": ident,
                     "error": {"code": -32601, "message": "method_not_found"}}
@@ -595,7 +595,7 @@ def cli():
     else:
         raise ValueError("unknown_command")
     print(json.dumps(obj, indent=2, ensure_ascii=False))
-    if isinstance(obj, dict) and obj.get("state") in ("DENIED", "EXPIRED", "INTERRUPTED",
+    if isinstance(obj, dict) and obj.get("state") in ("DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED",
                                                        "UNCONFIRMED", "FAILED_CLOSED",
                                                        "LOCAL_CLEANUP_PENDING"):
         sys.exit(2)

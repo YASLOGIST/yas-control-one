@@ -55,6 +55,29 @@ class TargetRevocationTests(unittest.TestCase):
         revocation._write(obj,exclusive=True)
         return obj
 
+    def test_new_pairing_uses_per_controller_forced_ssh_key_binding(self):
+        import types
+        binary=(bytes.fromhex("0000000b")+b"ssh-ed25519"+
+                bytes.fromhex("00000020")+bytes(range(32)))
+        encoded=base64.b64encode(binary).decode("ascii")
+        key_id=hashlib.sha256(binary).hexdigest()
+        expected="YAS-Control-One-Approved-"+key_id
+        fake=types.ModuleType("__main__")
+        fake.atomic_json=agent._write_json
+        with patch.dict(sys.modules,{"__main__":fake}), \
+             patch.object(sys,"argv",["/tmp/yasctl-controller-revoke-agent.pyz"]), \
+             patch.object(agent,"_install_worker",return_value="/tmp/no-real-launchagent"):
+            result=agent._authorize_controller(
+                "ssh-ed25519 "+encoded+" trusted-test","100.80.30.11","testtarget")
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["owner_approved"])
+        contents=(self.home/".ssh/authorized_keys").read_text()
+        self.assertIn(" agent serve "+key_id+'"',contents)
+        self.assertIn(expected,contents)
+        self.assertTrue(revocation.registered(key_id))
+        self.assertTrue(revocation.registered(KEY_A))
+        self.assertTrue(revocation.registered(KEY_B))
+
     def test_only_requested_bound_authorized_key_is_removed(self):
         self.assertTrue(revocation.registered(KEY_A))
         self.assertTrue(revocation.registered(KEY_B))
@@ -240,6 +263,7 @@ class ControllerRevocationTests(unittest.TestCase):
             result=yas.rpc(req)
             remote.assert_not_called()
         value=json.loads(result["result"]["content"][0]["text"])
+        self.assertTrue(result["result"]["isError"])
         self.assertEqual(value["state"],"DENIED_LOCAL")
         self.assertIn(self.name,yas.load_pairs())
 
