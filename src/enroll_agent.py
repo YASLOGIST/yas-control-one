@@ -203,11 +203,17 @@ def worker_once():
             try:r=_read_ticket(p.stem)
             except (OSError,ValueError):continue
             if r.get("state")!="PENDING":continue
-            if int(time.time())>int(r.get("expires",0)):
+            if int(time.time())>=int(r.get("expires",0)):
                 r["state"]="EXPIRED";_write_json(p,r)
                 return {"worker":"EXPIRED","id":p.stem}
             r["state"]="PROMPTING";_write_json(p,r)
-            if not owner_approves(r["command"]):
+            approved=owner_approves(r["command"])
+            # Approval dialogs can outlive the request TTL. Never execute a
+            # command whose deadline passed *while* the owner was deciding.
+            if int(time.time())>=int(r.get("expires",0)):
+                r["state"]="EXPIRED";_write_json(p,r)
+                return {"worker":"EXPIRED","id":p.stem}
+            if not approved:
                 r["state"]="DENIED";_write_json(p,r)
                 return {"worker":"DENIED","id":p.stem}
             r["state"]="RUNNING";_write_json(p,r)
@@ -451,8 +457,36 @@ def invite(name, *, duration=180):
         print("ENROLLMENT "+("SUCCESS" if Handler.completed else "EXPIRED_OR_DENIED"),flush=True)
         return Handler.completed
 
+def verify_offered_host_identity(host, fingerprint, *, keyscan=None):
+    """Pin the target's Ed25519 SSH host key BEFORE authorizing any controller.
+
+    An authenticated device owner may approve an enrollment, but a lost
+    connection or an identity mismatch must not leave an unused access key.
+    This pure preflight computes the OpenSSH SHA256 fingerprint from the
+    actual host-key wire bytes and rejects malformed / alternate key types.
+    """
+    if keyscan is None:
+        from __main__ import host_keyscan
+        keyscan = host_keyscan
+    line = keyscan(host).strip().split()
+    if len(line) != 3 or line[1] != "ssh-ed25519":
+        raise ValueError("invalid_preflight_host_key")
+    try:
+        blob = base64.b64decode(line[2], validate=True)
+    except (ValueError, base64.binascii.Error):
+        raise ValueError("invalid_preflight_host_key")
+    # SSH wire: uint32(11), "ssh-ed25519", uint32(32), 32-byte public key.
+    if blob[:4] != b"\x00\x00\x00\x0b" or blob[4:15] != b"ssh-ed25519" or (
+            blob[15:19] != b"\x00\x00\x00\x20") or len(blob) != 51:
+        raise ValueError("invalid_preflight_host_key")
+    actual = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
+    if not secrets.compare_digest(actual, fingerprint):
+        raise ValueError("host_identity_mismatch_before_authorization")
+    return actual
+
+
 def pair_invite(code):
-    from __main__ import config_root,pair_device,load_pairs,ssh_host_fingerprint,HOST,NAME,FP
+    from __main__ import NAME,FP,USER
     if not isinstance(code,str) or not code.startswith("yas1:") or len(code)>2000:
         raise ValueError("invalid_invitation")
     raw=base64.urlsafe_b64decode(code[5:]+"="*(-len(code[5:])%4))
@@ -460,12 +494,21 @@ def pair_invite(code):
     if not isinstance(value,dict) or set(value)!={"version","device","host","port","user","fingerprint","token"}:
         raise ValueError("invalid_invitation_fields")
     name,host=value["device"],value["host"]
-    if value["version"]!=1 or not NAME.fullmatch(name) or not _source_allowed(host):
+    if type(value["version"]) is not int or value["version"]!=1 or (
+            not isinstance(name,str) or not NAME.fullmatch(name) or name=="local") or (
+            not isinstance(host,str) or not _source_allowed(host)):
         raise ValueError("invalid_invitation_host")
-    if not isinstance(value["port"],int) or not (1024<=value["port"]<=65535):
+    if type(value["port"]) is not int or not (1024<=value["port"]<=65535):
         raise ValueError("invalid_invitation_port")
-    if not FP.fullmatch(value["fingerprint"]) or not isinstance(value["token"],str) or len(value["token"])<35:
+    if not isinstance(value["user"],str) or not USER.fullmatch(value["user"]):
+        raise ValueError("invalid_invitation_user")
+    if not isinstance(value["fingerprint"],str) or not FP.fullmatch(value["fingerprint"]) or (
+            not isinstance(value["token"],str) or len(value["token"])<35):
         raise ValueError("invalid_invitation_identity")
+    # This must precede key generation, HTTP POST and remote authorized_keys
+    # changes. A mismatched SSH identity is a hard refusal.
+    verify_offered_host_identity(host,value["fingerprint"])
+    from __main__ import config_root,pair_device,load_pairs
     if name in load_pairs():
         raise ValueError("device_already_paired")
     conf=config_root()
