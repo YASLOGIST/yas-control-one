@@ -190,7 +190,7 @@ def serve(controller_id=None):
 
 def owner_approves(command, *, title="YAS Control One"):
     # Never let unattended/headless targets approve commands.
-    if len(command)>650 or not isinstance(command,str):
+    if not isinstance(command,str) or not command or len(command)>650:
         return False
     if sys.platform=="linux":
         if not shutil.which("zenity") or not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
@@ -207,10 +207,11 @@ def owner_approves(command, *, title="YAS Control One"):
     if sys.platform!="darwin":
         return False
     script=('on run argv\ntry\n'
-      'display dialog (item 1 of argv) with title "YAS Control One | Owner Approval" '
+      'activate\n'
+      'set response to display dialog (item 1 of argv) with title "YAS Control One | Owner Approval" '
       'buttons {"Deny", "Allow Once"} default button "Deny" cancel button "Deny" giving up after 35\n'
-      'if gave up of result then return "DENIED"\n'
-      'if button returned of result is "Allow Once" then return "ALLOW"\n'
+      'if gave up of response then return "DENIED"\n'
+      'if button returned of response is "Allow Once" then return "ALLOW"\n'
       'on error\nreturn "DENIED"\nend try\nend run')
     try:
         r=subprocess.run(["/usr/bin/osascript","-e",script,command],
