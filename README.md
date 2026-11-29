@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.6.3
+# YAS Control One Portable v0.7.0
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -57,6 +57,47 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 ```
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
+
+## v0.7.0 — Two-sided, audited device unpairing
+
+A **newly paired** controller can request revocation without acquiring
+general-purpose shell permissions on the target:
+
+\`\`\`sh
+yasctl unpair DEVICE
+yasctl unpair DEVICE --status
+\`\`\`
+
+1. The controller writes a private, durable **PENDING** intent **before**
+   contacting the target. While this intent remains active, subsequent
+   controller-originated commands for that device are blocked.
+2. The target's SSH forced command binds each new enrollment to the
+   exact Ed25519 controller key ID (SHA-256). A dedicated user-session
+   worker prompts the **target device owner** to revoke this specific key.
+3. If approved within 120 seconds, the worker removes only the matching
+   \`authorized_keys\` line, cancels this controller's pending requests,
+   and writes an auditable REVOKED receipt. Other controllers' keys stay.
+4. The original authenticated SSH session receives the receipt even after
+   its own key is removed. Only after verifying the receipt does the
+   controller remove its own per-device registry/known-host entry.
+   Its private key is **shared with other enrolled devices and is kept**.
+
+The portable MCP tool \`yas_request_unpair\` also requires a **separate
+local confirmation** on the controller, before target-owner consent.
+No operation is considered successful based solely on local deletion.
+
+If the SSH connection drops, the key-removal result is **UNCONFIRMED**:
+the local registry is preserved and all further commands via this
+controller are blocked. An interrupted/failed key rewrite remains
+fail-closed. Such cases need owner-assisted reconciliation on the target;
+this version does **not** automatically erase keys or declare remote
+revocation successful during a network outage.
+
+**Compatibility:** pre-v0.7.0 legacy forced-command keys have no bound
+controller ID, and cannot use this new protocol. The existing iMac pilot
+link and agent are unchanged. Physical on-device approval of a newly
+paired agent is still an acceptance gate; automated tests simulate
+owner consent and verify real filesystem changes in isolation.
 
 ## Security hardening in v0.6.3
 

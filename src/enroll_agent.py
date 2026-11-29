@@ -29,7 +29,7 @@ from pathlib import Path
 
 TOKEN_RE = re.compile(r"^[a-f0-9]{32}$")
 PUB_RE = re.compile(r"^(ssh-ed25519) ([A-Za-z0-9+/=]{40,600})(?: [^\r\n]{0,100})?$")
-ALLOWED = {"PENDING", "PROMPTING", "RUNNING", "DONE", "DENIED", "EXPIRED", "INTERRUPTED"}
+ALLOWED = {"PENDING", "PROMPTING", "RUNNING", "DONE", "DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED"}
 EXPIRE_AFTER = 120
 MAX_LOG = 7500
 
@@ -99,14 +99,30 @@ def _decode_payload(encoded):
     if len(raw)>2500:raise ValueError("request_oversize")
     return json.loads(raw.decode("utf8"))
 
-def serve():
+def serve(controller_id=None):
     """Read SSH_ORIGINAL_COMMAND only, deny arbitrary SSH shell."""
     os.umask(0o077)
     try:
         value=_agent_config()
         dev=value["device"]
         original=os.environ.get("SSH_ORIGINAL_COMMAND","")
-        if original=="yas-one status":
+        import revocation
+        if controller_id is not None and not revocation.ID64.fullmatch(controller_id):
+            raise ValueError("unbound_controller")
+        if controller_id and revocation.blocked(controller_id) and not original.startswith("yas-one unpair "):
+            raise ValueError("controller_revocation_pending_or_complete")
+        if original.startswith("yas-one unpair "):
+            if not controller_id:
+                raise ValueError("legacy_key_cannot_request_revocation")
+            ticket=original[len("yas-one unpair "):]
+            revocation.begin(ticket, controller_id, dev)
+            record=revocation.await_result(ticket, controller_id)
+            response={"ok":True,"device":dev,"id":ticket,
+                      "controller_id":controller_id,"state":record["state"]}
+            if record["state"]=="REVOKED":
+                response["revoked_at"]=record.get("revoked_at")
+                response["cancelled_requests"]=record.get("cancelled_requests",0)
+        elif original=="yas-one status":
             response={"ok":True,"device":dev,"remote_shell":False,
                       "remote_write":False,"approval":"REQUIRED_ON_DEVICE",
                       "agent":"YAS-PROTECTED-SSH-V1"}
@@ -124,7 +140,8 @@ def serve():
             now=int(time.time())
             _write_json(root()/"requests"/(ticket+".json"),
                  {"id":ticket,"created":now,"expires":now+EXPIRE_AFTER,
-                  "command":command,"state":"PENDING"},exclusive=True)
+                  "command":command,"state":"PENDING",
+                  "controller_id":controller_id},exclusive=True)
             response={"ok":True,"device":dev,"id":ticket,"state":"PENDING","expires_in":EXPIRE_AFTER,
                       "approval":"REQUIRED_ON_DEVICE"}
         elif original.startswith("yas-one result "):
@@ -190,6 +207,10 @@ def worker_once():
     except BlockingIOError:
         os.close(fd);return {"worker":"BUSY"}
     try:
+        import revocation
+        result=revocation.worker_once()
+        if result is not None:
+            return result
         for p in (root()/"requests").glob("*.json"):
             if not TOKEN_RE.fullmatch(p.stem):continue
             try:
@@ -203,6 +224,10 @@ def worker_once():
             try:r=_read_ticket(p.stem)
             except (OSError,ValueError):continue
             if r.get("state")!="PENDING":continue
+            controller_id=r.get("controller_id")
+            if controller_id and revocation.blocked(controller_id):
+                r["state"]="CANCELLED";_write_json(p,r)
+                return {"worker":"CANCELLED","id":p.stem}
             if int(time.time())>=int(r.get("expires",0)):
                 r["state"]="EXPIRED";_write_json(p,r)
                 return {"worker":"EXPIRED","id":p.stem}
@@ -350,9 +375,22 @@ def _install_worker():
 def _authorize_controller(pubkey,source_ip,device):
     if not _source_allowed(source_ip):
         raise ValueError("controller_outside_tailnet")
+    import revocation
+    with revocation.key_file_lock():
+        return _authorize_controller_locked(pubkey,source_ip,device)
+
+
+def _authorize_controller_locked(pubkey,source_ip,device):
+    if not _source_allowed(source_ip):
+        raise ValueError("controller_outside_tailnet")
     m=PUB_RE.fullmatch(pubkey.strip())
     if not m:raise ValueError("invalid_ssh_public_key")
     payload=m.group(1)+" "+m.group(2)
+    try:
+        raw_key=base64.b64decode(m.group(2),validate=True)
+    except (ValueError,base64.binascii.Error):
+        raise ValueError("invalid_controller_public_key")
+    controller_id=hashlib.sha256(raw_key).hexdigest()
     ssh=Path.home()/".ssh"
     ssh.mkdir(mode=0o700,exist_ok=True)
     if ssh.is_symlink():raise ValueError("unsafe_ssh_dir")
@@ -373,9 +411,9 @@ def _authorize_controller(pubkey,source_ip,device):
         setting=_agent_config()
         if setting["device"]!=device:raise ValueError("device_identity_conflict")
     _install_worker()
-    command=shlex.quote(sys.executable)+" "+shlex.quote(str(archive))+" agent serve"
+    command=shlex.quote(sys.executable)+" "+shlex.quote(str(archive))+" agent serve "+controller_id
     command=command.replace("\\","\\\\").replace('"','\\"')
-    line='from="'+source_ip+'",restrict,command="'+command+'" '+payload+' YAS-Control-One-Approved\n'
+    line='from="'+source_ip+'",restrict,command="'+command+'" '+payload+' YAS-Control-One-Approved-'+controller_id+'\n'
     fd,tmp=tempfile.mkstemp(prefix=".yas-authorized-",dir=str(ssh))
     try:
         with os.fdopen(fd,"w") as f:

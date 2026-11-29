@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.6.3"
+VERSION = "0.7.0"
 PROTOCOL = "2025-11-25"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,249}\Z")
@@ -81,10 +81,13 @@ def load_pairs():
 
 
 def list_devices():
+    import revocation_client
     pairs = load_pairs()
     return [{"device": "local", "platform": platform.system(), "mode": "approval-per-command"}] + [
         {"device": name, "host": data["host"], "user": data["user"],
-         "transport": "pinned-ssh", "mode": "device-consent"} for name, data in sorted(pairs.items())]
+         "transport": "pinned-ssh", "mode": "device-consent",
+         "revocation": revocation_client.status(name)["state"]}
+        for name, data in sorted(pairs.items())]
 
 
 def ssh_host_fingerprint(known_file):
@@ -152,7 +155,7 @@ def pair_device(name, host, user, identity, fingerprint):
         raise
 
 
-def ssh_request_with_data(device, command):
+def ssh_request_with_data(device, command, *, timeout=15):
     key = Path(device["key"])
     known = Path(device["known_hosts"])
     if not key.is_file() or not known.is_file() or known.is_symlink():
@@ -170,7 +173,7 @@ def ssh_request_with_data(device, command):
         device["user"] + "@" + device["host"], command
     ]
     try:
-        run = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        run = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("ssh_unavailable")
     if len(run.stdout) > OUTPUT_CAP or len(run.stderr) > OUTPUT_CAP:
@@ -188,6 +191,9 @@ def device_request(device, command):
     pairs = load_pairs()
     if device not in pairs:
         raise ValueError("device_not_paired")
+    import revocation_client
+    if revocation_client.blocked(device):
+        raise ValueError("device_revocation_pending_commands_blocked")
     return ssh_request_with_data(pairs[device], command)
 
 
@@ -213,7 +219,7 @@ def poll(device, ticket):
         raise ValueError("invalid_ticket")
     result = device_request(device, "yas-one result " + ticket)
     if result.get("id") != ticket or result.get("state") not in (
-        "PENDING", "PROMPTING", "RUNNING", "DONE", "DENIED", "EXPIRED", "INTERRUPTED"
+        "PENDING", "PROMPTING", "RUNNING", "DONE", "DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED"
     ):
         raise ValueError("remote_result_invalid")
     return result
@@ -223,7 +229,7 @@ def wait(device, ticket, seconds=100):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         result = poll(device, ticket)
-        if result["state"] in {"DONE", "DENIED", "EXPIRED", "INTERRUPTED"}:
+        if result["state"] in {"DONE", "DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED"}:
             return result
         time.sleep(2)
     return {"ok": True, "device": device, "id": ticket, "state": "UNCONFIRMED_TIMEOUT"}
@@ -303,7 +309,12 @@ def mcp_tools():
         {"name": "yas_device_status", "description": "Read-only live status of the specified SSH-paired device.",
          "inputSchema": {"type": "object", "properties": {"device": device},
                          "required": ["device"], "additionalProperties": False},
-         "annotations": {"readOnlyHint": True}}
+         "annotations": {"readOnlyHint": True}},
+        {"name": "yas_request_unpair",
+         "description": "Destructive owner-requested revocation. Target owner must explicitly approve. Never treat UNCONFIRMED as success.",
+         "inputSchema": {"type": "object", "properties": {"device": device},
+                         "required": ["device"], "additionalProperties": False},
+         "annotations": {"readOnlyHint": False, "destructiveHint": True}}
     ]
 
 
@@ -333,6 +344,13 @@ def rpc(message):
                 value = submit(args["device"], args["command"])
             elif name == "yas_command_result" and set(args) == {"device", "ticket"}:
                 value = poll(args["device"], args["ticket"])
+            elif name == "yas_request_unpair" and set(args) == {"device"}:
+                from revocation_client import unpair
+                if not consent_local("REVOKE REMOTE CONTROLLER ACCESS to "+str(args["device"])):
+                    value = {"ok":False,"state":"DENIED_LOCAL",
+                             "device":args["device"],"remote_key_removed":False}
+                else:
+                    value = unpair(args["device"])
             elif name == "yas_device_status" and set(args) == {"device"}:
                 if args["device"] == "local":
                     value = {"ok": True, "device": "local", "platform": platform.system()}
@@ -341,7 +359,7 @@ def rpc(message):
             else:
                 raise ValueError("unknown_or_invalid_tool")
             result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}],
-                      "isError": False}
+                      "isError": bool(name == "yas_request_unpair" and value.get("ok") is False)}
         else:
             return {"jsonrpc": "2.0", "id": ident,
                     "error": {"code": -32601, "message": "method_not_found"}}
@@ -500,6 +518,7 @@ def cli():
     enroll.add_argument("--stdin", action="store_true", help="Read sensitive invitation from stdin, not process arguments")
     agent = sub.add_parser("agent", help="Internal protected macOS target agent")
     agent.add_argument("operation", choices=["serve", "worker"])
+    agent.add_argument("controller_id", nargs="?", help="Bound identity injected by forced SSH command")
     ask = sub.add_parser("ask", help="Connect an Ollama/OpenAI-compatible tool-calling model")
     ask.add_argument("prompt")
     ask.add_argument("--model", default="qwen2.5-coder:7b")
@@ -518,6 +537,9 @@ def cli():
     run.add_argument("--no-wait", action="store_true")
     status = sub.add_parser("status")
     status.add_argument("device")
+    unpair = sub.add_parser("unpair", help="Revoke controller key on target with physical owner approval")
+    unpair.add_argument("device")
+    unpair.add_argument("--status", action="store_true", help="Read local revocation state without a network call")
     result = sub.add_parser("result")
     result.add_argument("device")
     result.add_argument("ticket")
@@ -528,7 +550,7 @@ def cli():
     if args.action == "agent":
         from enroll_agent import serve, worker_once
         if args.operation == "serve":
-            sys.exit(serve())
+            sys.exit(serve(args.controller_id))
         print(json.dumps(worker_once()))
         return
     if args.action == "invite":
@@ -559,6 +581,9 @@ def cli():
             obj = wait(args.device, obj["id"])
     elif args.action == "result":
         obj = poll(args.device, args.ticket)
+    elif args.action == "unpair":
+        from revocation_client import status as unpair_status, unpair as request_unpair
+        obj = unpair_status(args.device) if args.status else request_unpair(args.device)
     elif args.action == "status":
         obj = ({"ok": True, "platform": platform.system(), "device": "local"}
                if args.device == "local" else device_request(args.device, "yas-one status"))
@@ -570,7 +595,9 @@ def cli():
     else:
         raise ValueError("unknown_command")
     print(json.dumps(obj, indent=2, ensure_ascii=False))
-    if isinstance(obj, dict) and obj.get("state") in ("DENIED", "EXPIRED", "INTERRUPTED"):
+    if isinstance(obj, dict) and obj.get("state") in ("DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED",
+                                                       "UNCONFIRMED", "FAILED_CLOSED",
+                                                       "LOCAL_CLEANUP_PENDING"):
         sys.exit(2)
 
 
