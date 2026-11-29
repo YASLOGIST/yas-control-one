@@ -14,7 +14,7 @@ spec.loader.exec_module(yas)
 class PortableTests(unittest.TestCase):
     def test_version_registry(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"YASCTL_CONFIG_DIR": tmp}):
-            self.assertEqual(yas.VERSION, "0.8.3")
+            self.assertEqual(yas.VERSION, "0.9.0")
             self.assertEqual(yas.list_devices()[0]["device"], "local")
 
     def test_secret_pairing_invitation_through_stdin(self):
@@ -123,7 +123,8 @@ class PortableTests(unittest.TestCase):
         text={"message":{"role":"assistant","content":"The action was denied by the owner."}}
         with patch.object(yas.urllib.request,"urlopen",side_effect=[Response(tool),Response(text)]), \
              patch.object(yas,"consent_local",return_value=False), \
-             patch.object(yas,"run_local",wraps=yas.run_local) as local:
+             patch.object(yas,"run_local",wraps=yas.run_local) as local, \
+             patch.object(yas,"list_devices",return_value=[{"device":"local"}]):
             with redirect_stdout(io.StringIO()) as output:
                 yas.ask_ai("Try the safe command",model="test",provider="ollama")
         local.assert_called_once_with("printf NEVER_EXECUTE")

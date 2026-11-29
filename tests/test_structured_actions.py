@@ -113,7 +113,8 @@ class StructuredActionTests(unittest.TestCase):
             captured.append(body)
             return Response(proposed if len(captured)==1 else summary)
         with patch.object(core.urllib.request,"urlopen",side_effect=transport), \
-             patch.object(core,"consent_local",return_value=True):
+             patch.object(core,"consent_local",return_value=True), \
+             patch.object(core,"list_devices",return_value=[{"device":"local"}]):
             out=io.StringIO()
             with redirect_stdout(out):
                 core.ask_ai("Inspect the local system",model="test",provider="ollama")
