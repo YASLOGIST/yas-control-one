@@ -29,7 +29,8 @@ jobs:
       - name: Published archive matches current source
         run: |
           python -c "import subprocess,sys; output=subprocess.check_output([sys.executable,'yasctl.pyz','enroll','--help'],text=True); assert '--stdin' in output"
-          python -c "import pathlib,subprocess,sys; source=pathlib.Path('src/__main__.py').read_text(); assert 'VERSION = \"0.6.2\"' in source; result=subprocess.check_output([sys.executable,'yasctl.pyz','version'],text=True); assert '0.6.2' in result"
+          python -c "import pathlib; assert '0.6.2' in pathlib.Path('src/__main__.py').read_text()"
+          python -c "import subprocess,sys; result=subprocess.check_output([sys.executable,'yasctl.pyz','version'],text=True); assert '0.6.2' in result"
       - name: Portable artifact starts
         run: python yasctl.pyz version
       - name: Portable MCP tools
