@@ -71,6 +71,7 @@ class StructuredActionTests(unittest.TestCase):
                          ["/usr/bin/open","-b","com.apple.Safari"])
         self.assertEqual(result["verification"],"LAUNCH_REQUEST_ACCEPTED_APP_NOT_CONFIRMED")
 
+    @unittest.skipIf(os.name == "nt", "Process UID verification requires POSIX APIs")
     def test_process_termination_refuses_name_mismatch(self):
         with patch.object(actions.platform,"system",return_value="Darwin"), \
              patch.object(actions.os,"geteuid",return_value=501), \
@@ -135,6 +136,15 @@ class StructuredActionTests(unittest.TestCase):
         self.assertEqual(value["state"],"DONE")
         self.assertTrue(value["ok"])
         self.assertEqual(value["verification"],"LOCAL_PLATFORM_OBSERVED")
+
+    def test_wait_timeout_fails_closed_and_does_not_claim_execution(self):
+        with patch.object(core,"poll",return_value={
+            "ok":True,"device":"testtarget","id":"b"*32,"state":"PENDING"}), \
+             patch.object(core.time,"monotonic",side_effect=[0.0,2.0]):
+            receipt=core.wait("testtarget","b"*32,seconds=1)
+        self.assertEqual(receipt["state"],"UNCONFIRMED_TIMEOUT")
+        self.assertFalse(receipt["ok"])
+        self.assertFalse(receipt["execution_verified"])
 
     def test_remote_typed_action_submits_ticket_not_immediate_execution(self):
         with patch.object(core,"device_request",return_value={

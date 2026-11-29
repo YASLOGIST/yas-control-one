@@ -263,7 +263,8 @@ def wait(device, ticket, seconds=100):
         if result["state"] in {"DONE", "DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED"}:
             return result
         time.sleep(2)
-    return {"ok": True, "device": device, "id": ticket, "state": "UNCONFIRMED_TIMEOUT"}
+    return {"ok": False, "device": device, "id": ticket, "state": "UNCONFIRMED_TIMEOUT",
+            "execution_verified": False}
 
 
 def consent_local(command):
@@ -706,9 +707,13 @@ def cli():
     else:
         raise ValueError("unknown_command")
     print(json.dumps(obj, indent=2, ensure_ascii=False))
-    if isinstance(obj, dict) and obj.get("state") in ("DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED",
-                                                       "UNCONFIRMED", "FAILED_CLOSED",
-                                                       "LOCAL_CLEANUP_PENDING"):
+    if isinstance(obj, dict) and (
+        obj.get("state") in ("DENIED", "EXPIRED", "INTERRUPTED", "CANCELLED",
+                             "UNCONFIRMED", "UNCONFIRMED_TIMEOUT", "FAILED_CLOSED",
+                             "LOCAL_CLEANUP_PENDING")
+        or (obj.get("state") == "DONE" and obj.get("exit_code", 0) not in (0, None))
+        or (obj.get("state") == "DONE" and obj.get("ok", True) is False)
+    ):
         sys.exit(2)
 
 
