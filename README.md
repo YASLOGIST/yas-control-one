@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.6.2
+# YAS Control One Portable v0.6.3
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -57,6 +57,25 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 ```
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
+
+## Security hardening in v0.6.3
+
+Before transmitting the one-time enrollment secret or sending an SSH controller
+key, the controller independently scans the target's Ed25519 SSH host identity
+and verifies its SHA-256 fingerprint against the signed-invitation claim.
+A mismatch aborts without installing or authorizing a controller. This is
+**SSH identity pinning**, not a certificate or proof of trusted ownership:
+you must still obtain the invitation from the intended device and approve
+pairing on the target.
+
+On the target, requests have a hard deadline. The agent checks that deadline
+both *before showing owner consent* and *after consent returns, before running
+anything*. If the request expired during a slow prompt, it becomes EXPIRED
+and is **never executed**, even if the owner pressed Allow Once.
+
+The old command-scoped iMac integration is intentionally unchanged. This
+release affects new portable-agent enrollments and portable-agent requests;
+a physical-target owner acceptance test remains necessary.
 
 ## One-code device enrollment on macOS and graphical Linux
 
