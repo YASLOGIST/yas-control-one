@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.8.0
+# YAS Control One Portable v0.8.1
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -57,6 +57,15 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 ```
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
+
+## v0.8.1 — Foreground macOS owner-approval dialogs
+
+Mac owner consent was not reliably visible when a terminal/remote-launched
+AppleScript application stayed in the background. The native AppleScript
+consent routine now invokes \`activate\` before \`display dialog\`, and
+captures the dialog result explicitly. This does **not** approve any
+action automatically; the user still must press **Allow Once** before the
+35-second local deadline. Denial and timeout remain fail-closed.
 
 ## v0.8.0 — Explicit user-level app, process and terminal controls
 

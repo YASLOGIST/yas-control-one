@@ -29,8 +29,8 @@ jobs:
       - name: Published archive matches current source
         run: |
           python -c "import subprocess,sys; output=subprocess.check_output([sys.executable,'yasctl.pyz','enroll','--help'],text=True); assert '--stdin' in output"
-          python -c "import pathlib; assert '0.8.0' in pathlib.Path('src/__main__.py').read_text()"
-          python -c "import subprocess,sys; result=subprocess.check_output([sys.executable,'yasctl.pyz','version'],text=True); assert '0.8.0' in result"
+          python -c "import pathlib; assert '0.8.1' in pathlib.Path('src/__main__.py').read_text()"
+          python -c "import subprocess,sys; result=subprocess.check_output([sys.executable,'yasctl.pyz','version'],text=True); assert '0.8.1' in result"
       - name: Structured actions are in the published binary
         run: |
           python -c "import zipfile;z=zipfile.ZipFile('yasctl.pyz');assert 'structured_actions.py' in z.namelist()"
