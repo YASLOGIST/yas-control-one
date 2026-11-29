@@ -263,9 +263,9 @@ def worker_once():
         if r.get("state") not in ("PENDING", "REVOKING"):
             continue
         if r["state"] == "REVOKING":
-            # A crash after initiating revocation requires review: never
-            # auto-retry a destructive key change or re-enable the key.
-            return {"worker": "REVOCATION_RECOVERY_REQUIRED", "id":r["id"]}
+            # Never automatically replay a destructive key change. Keep this
+            # controller blocked, but do not starve *other* healthy owners.
+            continue
         if int(time.time()) >= int(r["expires"]):
             r["state"] = "EXPIRED"
             _write(r)

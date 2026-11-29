@@ -151,6 +151,20 @@ class TargetRevocationTests(unittest.TestCase):
         self.assertTrue(revocation.registered(KEY_A))
         self.assertFalse(revocation.blocked(KEY_A))
 
+    def test_unrelated_controller_stays_operational_while_revoke_needs_recovery(self):
+        self.record(state="REVOKING")
+        agent._write_json(agent.root()/"requests"/("e"*32+".json"),
+             {"id":"e"*32,"controller_id":KEY_B,"command":"printf STILL_OPERATING",
+              "state":"PENDING","created":int(time.time()),"expires":int(time.time())+120},
+             exclusive=True)
+        with patch.object(agent,"owner_approves",return_value=True):
+            result=agent.worker_once()
+        self.assertEqual(result["worker"],"DONE")
+        self.assertIn("STILL_OPERATING",agent._read_ticket("e"*32)["stdout"])
+        self.assertEqual(revocation._read(TICKET)["state"],"REVOKING")
+        self.assertTrue(revocation.blocked(KEY_A))
+        self.assertFalse(revocation.blocked(KEY_B))
+
     def test_failed_key_rewrite_stays_blocked(self):
         self.record()
         with patch.object(agent,"owner_approves",return_value=True), \
