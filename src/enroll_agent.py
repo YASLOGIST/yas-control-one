@@ -122,6 +122,9 @@ def serve(controller_id=None):
             if record["state"]=="REVOKED":
                 response["revoked_at"]=record.get("revoked_at")
                 response["cancelled_requests"]=record.get("cancelled_requests",0)
+        elif original=="yas-one capabilities":
+            import structured_actions
+            response={"ok":True,"device":dev,**structured_actions.capabilities()}
         elif original=="yas-one status":
             response={"ok":True,"device":dev,"remote_shell":False,
                       "remote_write":False,"approval":"REQUIRED_ON_DEVICE",
@@ -144,6 +147,25 @@ def serve(controller_id=None):
                   "controller_id":controller_id},exclusive=True)
             response={"ok":True,"device":dev,"id":ticket,"state":"PENDING","expires_in":EXPIRE_AFTER,
                       "approval":"REQUIRED_ON_DEVICE"}
+        elif original.startswith("yas-one action "):
+            import structured_actions
+            parsed=_decode_payload(original[len("yas-one action "):])
+            if not isinstance(parsed,dict) or set(parsed)!={"id","action"}:
+                raise ValueError("bad_action_request")
+            ticket, action=parsed["id"],parsed["action"]
+            if not isinstance(ticket,str) or not TOKEN_RE.fullmatch(ticket):
+                raise ValueError("bad_ticket")
+            action=structured_actions.validate(action)
+            # Capture intent before returning PENDING. Never execute in
+            # the SSH service process; the locked user worker prompts owner.
+            now=int(time.time())
+            _write_json(root()/"requests"/(ticket+".json"),
+                 {"id":ticket,"created":now,"expires":now+EXPIRE_AFTER,
+                  "action":action,"state":"PENDING",
+                  "controller_id":controller_id},exclusive=True)
+            response={"ok":True,"device":dev,"id":ticket,
+                      "state":"PENDING","kind":action["kind"],
+                      "expires_in":EXPIRE_AFTER,"approval":"REQUIRED_ON_DEVICE"}
         elif original.startswith("yas-one result "):
             ticket=original[len("yas-one result "):]
             entry=_read_ticket(ticket)
@@ -154,6 +176,10 @@ def serve(controller_id=None):
                 response.update({"exit_code":entry.get("exit_code"),
                                  "stdout":entry.get("stdout","")[:MAX_LOG],
                                  "stderr":entry.get("stderr","")[:MAX_LOG]})
+                if "action_result" in entry:
+                    response["action_result"]=entry["action_result"]
+                    response["verification"]=entry["action_result"].get("verification")
+                    response["kind"]=entry["action_result"].get("kind")
         else:
             raise ValueError("unsupported_operation")
         print(json.dumps(response,ensure_ascii=False))
@@ -232,23 +258,42 @@ def worker_once():
                 r["state"]="EXPIRED";_write_json(p,r)
                 return {"worker":"EXPIRED","id":p.stem}
             r["state"]="PROMPTING";_write_json(p,r)
-            approved=owner_approves(r["command"])
+            if "action" in r:
+                import structured_actions
+                consent_text=structured_actions.approval_text(r["action"])
+            else:
+                consent_text=r["command"]
+            approved=owner_approves(consent_text)
             # Approval dialogs can outlive the request TTL. Never execute a
             # command whose deadline passed *while* the owner was deciding.
             if int(time.time())>=int(r.get("expires",0)):
                 r["state"]="EXPIRED";_write_json(p,r)
                 return {"worker":"EXPIRED","id":p.stem}
+            if controller_id and revocation.blocked(controller_id):
+                # A revocation may arrive *during* the owner approval dialog.
+                # The current ticket is cancelled even after Allow Once.
+                r["state"]="CANCELLED";_write_json(p,r)
+                return {"worker":"CANCELLED","id":p.stem}
             if not approved:
                 r["state"]="DENIED";_write_json(p,r)
                 return {"worker":"DENIED","id":p.stem}
             r["state"]="RUNNING";_write_json(p,r)
             try:
-                shell="/bin/zsh" if sys.platform=="darwin" else "/bin/sh"
-                op=subprocess.run([shell,"-c",r["command"]],cwd=str(Path.home()),
-                                  stdin=subprocess.DEVNULL,capture_output=True,timeout=25)
-                r["exit_code"]=op.returncode
-                r["stdout"]=op.stdout[:MAX_LOG].decode("utf8","replace")
-                r["stderr"]=op.stderr[:MAX_LOG].decode("utf8","replace")
+                if "action" in r:
+                    import structured_actions
+                    # Exact validated action approved by the owner, no shell.
+                    observed=structured_actions.execute(r["action"])
+                    r["action_result"]=observed
+                    r["exit_code"]=observed["exit_code"]
+                    r["stdout"]=observed.get("stdout","")[:MAX_LOG]
+                    r["stderr"]=observed.get("stderr","")[:MAX_LOG]
+                else:
+                    shell="/bin/zsh" if sys.platform=="darwin" else "/bin/sh"
+                    op=subprocess.run([shell,"-c",r["command"]],cwd=str(Path.home()),
+                                      stdin=subprocess.DEVNULL,capture_output=True,timeout=25)
+                    r["exit_code"]=op.returncode
+                    r["stdout"]=op.stdout[:MAX_LOG].decode("utf8","replace")
+                    r["stderr"]=op.stderr[:MAX_LOG].decode("utf8","replace")
             except subprocess.TimeoutExpired:
                 r["exit_code"]=124;r["stdout"]="";r["stderr"]="Command timed out after 25s"
             r["state"]="DONE";_write_json(p,r)
