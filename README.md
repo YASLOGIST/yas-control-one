@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.8.3
+# YAS Control One Portable v0.9.0
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -57,6 +57,47 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 ```
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
+
+## v0.9.0 — Persistent scoped controller trust (30 days by default)
+
+An owner can grant **ongoing** device consent to one exact, already-paired
+Ed25519 controller **on the target machine**. This is not global root,
+screen-sharing, remote shell or system-level authorization.
+
+\`\`\`sh
+# On the iMac itself; the controller key ID comes from the exact bound
+# "YAS-Control-One-Approved-<64 hex characters>" SSH key comment:
+yasctl trust enable --controller CONTROLLER_ID --days 30 --confirm-owner
+yasctl trust status --controller CONTROLLER_ID
+yasctl trust disable --controller CONTROLLER_ID
+
+# On the paired MacBook (read-only SSH-pinned query):
+yasctl trust status --device imac-secure
+\`\`\`
+
+While active, this skips repeating Allow Once **only** for:
+- system.inspect and process.list (read-only);
+- app.launch for approved app bundle IDs (by default
+  com.apple.TextEdit, com.apple.calculator, com.apple.Preview);
+- exact non-shell terminal argument arrays for
+  \`/usr/bin/id\`, \`/usr/bin/uname -a\`, \`/usr/bin/uptime\`,
+  \`/usr/bin/sw_vers\`, or \`/usr/bin/whoami\`.
+
+The grant is pinned to an existing SSH-authorized controller key, target
+device identity and user account, expires automatically after 30 days
+(adjustable 1–90 days), and can be disabled locally without a prompt.
+Each delegated operation must be recorded in a private, mode-0600 audit
+log *before execution*. If logging fails, the operation is denied.
+Revoking that controller's SSH key makes the grant immediately invalid.
+
+**Always separately approved:** arbitrary terminal commands, app.quit,
+process.terminate, unstructured shell requests, privilege changes and all
+operations outside the exact app/argv allowlists. The native OS may still
+demand its own permissions. A remote agent can read delegation status
+but **cannot remotely grant or extend** delegation over its restricted
+SSH command channel. Owner authorization of initial grant is explicit
+with \`--confirm-owner\`; record it only after the owner authorizes
+the change on their own machine.
 
 ## v0.8.3 — No-response is not denial
 

@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.8.3"
+VERSION = "0.9.0"
 PROTOCOL = "2025-11-25"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,249}\Z")
@@ -608,6 +608,15 @@ def cli():
     pairing_audit = sub.add_parser("pairing-audit", help="Review local, sanitized consent and enrollment evidence")
     pairing_audit.add_argument("--limit", type=int, default=25)
     sub.add_parser("consent-check", help="Test local owner-approval GUI without pairing or changing permissions")
+    trust=sub.add_parser("trust", help="Manage bounded owner-approved device delegation; no global shell")
+    trust.add_argument("operation", choices=("enable","disable","status"))
+    trust.add_argument("--controller",help="Exact bound SHA256 Ed25519 controller key ID")
+    trust.add_argument("--device",help="For status only: query a currently paired target")
+    trust.add_argument("--days",type=int,default=30,help="Expiry, 1–90 days (default 30)")
+    trust.add_argument("--apps",default="com.apple.TextEdit,com.apple.calculator,com.apple.Preview",
+                       help="Exact approved application bundle IDs")
+    trust.add_argument("--confirm-owner",action="store_true",
+                       help="Explicit owner authorization for local-only permission grant")
     invite = sub.add_parser("invite", help="On target Mac: generate short-lived, consent-gated Tailscale pairing invitation")
     invite.add_argument("--name", required=True)
     invite.add_argument("--seconds", type=int, default=180)
@@ -666,6 +675,26 @@ def cli():
     if args.action == "pairing-audit":
         from pairing_audit import recent
         print(json.dumps(recent(args.limit), indent=2, ensure_ascii=False))
+        return
+    if args.action == "trust":
+        import controller_trust
+        if args.operation == "status" and args.device:
+            if args.controller or args.confirm_owner:
+                raise ValueError("remote_trust_status_takes_device_only")
+            obj=device_request(args.device,"yas-one trust-status")
+            print(json.dumps(obj,indent=2,ensure_ascii=False))
+            return
+        if args.device or not args.controller:
+            raise ValueError("local_trust_requires_controller_id")
+        if args.operation=="enable":
+            apps=args.apps.split(",")
+            value=controller_trust.grant(args.controller,days=args.days,
+                                         apps=apps,confirm_owner=args.confirm_owner)
+        elif args.operation=="disable":
+            value=controller_trust.revoke(args.controller)
+        else:
+            value=controller_trust.status(args.controller)
+        print(json.dumps(value,indent=2,ensure_ascii=False))
         return
     if args.action == "consent-check":
         from enroll_agent import owner_approves

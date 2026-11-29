@@ -125,6 +125,14 @@ def serve(controller_id=None):
         elif original=="yas-one capabilities":
             import structured_actions
             response={"ok":True,"device":dev,**structured_actions.capabilities()}
+            if controller_id:
+                import controller_trust
+                response["delegation"]=controller_trust.status(controller_id)
+        elif original=="yas-one trust-status":
+            if not controller_id:
+                raise ValueError("bound_controller_required")
+            import controller_trust
+            response={"ok":True,"device":dev,"delegation":controller_trust.status(controller_id)}
         elif original=="yas-one status":
             response={"ok":True,"device":dev,"remote_shell":False,
                       "remote_write":False,"approval":"REQUIRED_ON_DEVICE",
@@ -169,9 +177,15 @@ def serve(controller_id=None):
         elif original.startswith("yas-one result "):
             ticket=original[len("yas-one result "):]
             entry=_read_ticket(ticket)
+            # A different paired controller may NOT poll another owner's
+            # ticket, even if it somehow learns the random ticket ID.
+            if entry.get("controller_id")!=controller_id:
+                raise ValueError("ticket_not_owned_by_controller")
             status=entry.get("state")
             if status not in ALLOWED:raise ValueError("unknown_status")
             response={"ok":True,"device":dev,"id":ticket,"state":status}
+            if status=="DONE" and entry.get("approval"):
+                response["approval"]=entry["approval"]
             if status=="DONE":
                 response.update({"exit_code":entry.get("exit_code"),
                                  "stdout":entry.get("stdout","")[:MAX_LOG],
@@ -289,13 +303,28 @@ def worker_once():
             if int(time.time())>=int(r.get("expires",0)):
                 r["state"]="EXPIRED";_write_json(p,r)
                 return {"worker":"EXPIRED","id":p.stem}
-            r["state"]="PROMPTING";_write_json(p,r)
-            if "action" in r:
-                import structured_actions
-                consent_text=structured_actions.approval_text(r["action"])
+            delegated=False
+            if "action" in r and controller_id:
+                import controller_trust
+                try:
+                    delegated=controller_trust.authorize_unattended(controller_id,r["action"])
+                except (OSError,ValueError):
+                    r["state"]="DENIED";_write_json(p,r)
+                    return {"worker":"DELEGATION_AUDIT_UNAVAILABLE","id":p.stem}
+            if delegated:
+                # Only typed, audited, exact-scope operations skip a new
+                # dialog. Arbitrary commands still require Allow Once.
+                approved=True
+                r["approval"]="SCOPED_DELEGATION"
             else:
-                consent_text=r["command"]
-            approved=owner_approves(consent_text)
+                r["state"]="PROMPTING";_write_json(p,r)
+                if "action" in r:
+                    import structured_actions
+                    consent_text=structured_actions.approval_text(r["action"])
+                else:
+                    consent_text=r["command"]
+                approved=owner_approves(consent_text)
+                if approved:r["approval"]="ALLOW_ONCE"
             # Approval dialogs can outlive the request TTL. Never execute a
             # command whose deadline passed *while* the owner was deciding.
             if int(time.time())>=int(r.get("expires",0)):
@@ -306,6 +335,12 @@ def worker_once():
                 # The current ticket is cancelled even after Allow Once.
                 r["state"]="CANCELLED";_write_json(p,r)
                 return {"worker":"CANCELLED","id":p.stem}
+            if delegated:
+                # Grant may have expired or been revoked while the queue
+                # was being processed; revalidate before action execution.
+                if not controller_trust.allowed(controller_id,r["action"]):
+                    r["state"]="DENIED";_write_json(p,r)
+                    return {"worker":"DELEGATION_REVOKED","id":p.stem}
             if not approved:
                 r["state"]="DENIED";_write_json(p,r)
                 return {"worker":"DENIED","id":p.stem}
