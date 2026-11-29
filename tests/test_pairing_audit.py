@@ -35,7 +35,8 @@ class PairAuditTests(unittest.TestCase):
         self.assertEqual([x["outcome"] for x in result["events"]],
                          ["VALIDATED","ALLOW_ONCE"])
         file=self.home/"pairing-audit.jsonl"
-        self.assertEqual(stat.S_IMODE(file.stat().st_mode),0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode),0o600)
         data=file.read_text()
         for sensitive in ("yas1:","ssh-ed25519","100.81.","pubkey","/Users/"):
             self.assertNotIn(sensitive,data)
@@ -49,12 +50,13 @@ class PairAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.emit(kind,answer,reason)
         file=self.home/"pairing-audit.jsonl"
-        file.write_text("")
-        file.chmod(0o644)
-        with self.assertRaisesRegex(ValueError,"unsafe_pair_audit"):
-            audit.emit("CONSENT","DENY")
-        with self.assertRaisesRegex(ValueError,"unsafe_pair_audit"):
-            audit.recent()
+        if os.name != "nt":
+            file.write_text("")
+            file.chmod(0o644)
+            with self.assertRaisesRegex(ValueError,"unsafe_pair_audit"):
+                audit.emit("CONSENT","DENY")
+            with self.assertRaisesRegex(ValueError,"unsafe_pair_audit"):
+                audit.recent()
 
     def test_approval_is_logged_before_returning_true(self):
         fake=subprocess.CompletedProcess(["osascript"],0,"ALLOW\n","")
