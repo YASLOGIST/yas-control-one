@@ -636,7 +636,8 @@ def cli():
     caps.add_argument("device", nargs="?", default="local")
     action = sub.add_parser("action", help="Request a typed JSON operation with owner consent")
     action.add_argument("device")
-    action.add_argument("json_request", help='e.g. {"kind":"app.launch","app_id":"com.apple.Safari"}')
+    action.add_argument("json_request", nargs="?", help='Legacy argv JSON; prefer --stdin for private arguments')
+    action.add_argument("--stdin", action="store_true", help="Read request JSON on stdin, avoiding process argv exposure")
     action.add_argument("--no-wait", action="store_true")
     unpair = sub.add_parser("unpair", help="Revoke controller key on target with physical owner approval")
     unpair.add_argument("device")
@@ -683,8 +684,16 @@ def cli():
     elif args.action == "capabilities":
         obj = action_capabilities(args.device)
     elif args.action == "action":
+        if args.stdin and args.json_request is not None:
+            raise ValueError("action_choose_stdin_or_argument")
+        if args.stdin:
+            raw = sys.stdin.readline(2501)
+            if not raw or len(raw) > 2500:
+                raise ValueError("invalid_action_stdin")
+        else:
+            raw = args.json_request
         try:
-            task = json.loads(args.json_request)
+            task = json.loads(raw)
         except (TypeError, ValueError):
             raise ValueError("invalid_action_json")
         obj = submit_action(args.device, task)

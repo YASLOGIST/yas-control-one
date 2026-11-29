@@ -64,7 +64,8 @@ Typed actions reduce shell ambiguity and provide **observable receipts**:
 
 \`\`\`sh
 yasctl capabilities local
-yasctl action local '{"kind":"system.inspect"}'
+yasctl action local --stdin
+# Paste: {"kind":"system.inspect"} then Enter. Nothing is put in process argv.
 yasctl action local '{"kind":"process.list","limit":20}'
 yasctl action DEVICE '{"kind":"app.launch","app_id":"com.apple.Safari"}'
 yasctl action DEVICE '{"kind":"app.quit","app_id":"com.apple.Safari"}'
@@ -72,6 +73,11 @@ yasctl action DEVICE '{"kind":"process.terminate","pid":1234,"expected":"AppName
 yasctl action DEVICE '{"kind":"terminal.argv","argv":["/usr/bin/id"]}'
 yasctl action DEVICE '{"kind":"terminal.argv","argv":["/usr/bin/ls","-la"]}' --no-wait
 \`\`\`
+
+The native macOS app uses the private \`--stdin\` route automatically, so
+the full JSON action payload is not exposed in Terminal process arguments.
+The positional JSON form remains available for compatibility; avoid it for
+sensitive arguments.
 
 **Scope and protections:** Every action needs owner approval on the
 executing device; a remote operation is only PENDING until the owner

@@ -137,6 +137,27 @@ class StructuredActionTests(unittest.TestCase):
         self.assertTrue(value["ok"])
         self.assertEqual(value["verification"],"LOCAL_PLATFORM_OBSERVED")
 
+    def test_cli_action_stdin_keeps_payload_out_of_process_argv(self):
+        payload=json.dumps({"kind":"terminal.argv","argv":["echo","SECRET_EXAMPLE_NOT_REAL"]})+"\n"
+        with patch.object(core.sys,"argv",["yasctl","action","local","--stdin"]), \
+             patch.object(core.sys,"stdin",io.StringIO(payload)), \
+             patch.object(core,"submit_action",return_value={
+                 "ok":True,"device":"local","state":"DONE","exit_code":0,
+                 "verification":"EXIT_CODE_OBSERVED"}) as submitted:
+            with redirect_stdout(io.StringIO()):
+                core.cli()
+        submitted.assert_called_once()
+        self.assertEqual(submitted.call_args.args[1]["kind"],"terminal.argv")
+        self.assertNotIn("SECRET_EXAMPLE_NOT_REAL",
+                         repr(["yasctl","action","local","--stdin"]))
+
+    def test_cli_action_rejects_mixed_stdin_argv_input(self):
+        with patch.object(core.sys,"argv",["yasctl","action","local","{}","--stdin"]), \
+             patch.object(core,"submit_action") as execute:
+            with self.assertRaisesRegex(ValueError,"choose_stdin"):
+                core.cli()
+            execute.assert_not_called()
+
     def test_wait_timeout_fails_closed_and_does_not_claim_execution(self):
         with patch.object(core,"poll",return_value={
             "ok":True,"device":"testtarget","id":"b"*32,"state":"PENDING"}), \
