@@ -23,7 +23,7 @@ class MacConsentForegroundTests(unittest.TestCase):
         self.assertTrue(script.startswith("on run argv\ntry\nactivate\n"))
         self.assertIn("set response to display dialog",script)
         self.assertIn("buttons {\"Deny\", \"Allow Once\"}",script)
-        self.assertIn("if gave up of response then return \"DENIED\"",script)
+        self.assertIn("if gave up of response then return \"TIMEOUT\"",script)
         self.assertIn("if button returned of response is \"Allow Once\" then return \"ALLOW\"",script)
         self.assertIn("giving up after 35",script)
         self.assertEqual(call.call_args.kwargs["timeout"],43)

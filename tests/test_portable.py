@@ -14,7 +14,7 @@ spec.loader.exec_module(yas)
 class PortableTests(unittest.TestCase):
     def test_version_registry(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"YASCTL_CONFIG_DIR": tmp}):
-            self.assertEqual(yas.VERSION, "0.8.2")
+            self.assertEqual(yas.VERSION, "0.8.3")
             self.assertEqual(yas.list_devices()[0]["device"], "local")
 
     def test_secret_pairing_invitation_through_stdin(self):

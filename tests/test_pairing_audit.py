@@ -66,8 +66,8 @@ class PairAuditTests(unittest.TestCase):
         self.assertEqual(audit.recent()["events"][-1]["outcome"],"ALLOW_ONCE")
 
     def test_denial_unexpected_stdout_and_mac_error_are_distinct(self):
-        for answer,expected in (("DENIED\n","DENY"),("","BAD_RESPONSE"),
-                                ("ERROR:-1743\n","SCRIPT_ERROR")):
+        for answer,expected in (("DENIED\n","DENY"),("TIMEOUT\n","EXPIRED"),
+                                ("","BAD_RESPONSE"),("ERROR:-1743\n","SCRIPT_ERROR")):
             with self.subTest(answer=answer):
                 response=subprocess.CompletedProcess(["osascript"],0,answer,"")
                 with patch.object(agent.sys,"platform","darwin"), \

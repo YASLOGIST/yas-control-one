@@ -29,8 +29,8 @@ jobs:
       - name: Published archive matches current source
         run: |
           python -c "import subprocess,sys; output=subprocess.check_output([sys.executable,'yasctl.pyz','enroll','--help'],text=True); assert '--stdin' in output"
-          python -c "import pathlib; assert '0.8.2' in pathlib.Path('src/__main__.py').read_text()"
-          python -c "import subprocess,sys; result=subprocess.check_output([sys.executable,'yasctl.pyz','version'],text=True); assert '0.8.2' in result"
+          python -c "import pathlib; assert '0.8.3' in pathlib.Path('src/__main__.py').read_text()"
+          python -c "import subprocess,sys; result=subprocess.check_output([sys.executable,'yasctl.pyz','version'],text=True); assert '0.8.3' in result"
       - name: Consent diagnostic schema and no-change CLI availability
         run: |
           python -c "import zipfile;z=zipfile.ZipFile('yasctl.pyz');assert 'pairing_audit.py' in z.namelist()"
