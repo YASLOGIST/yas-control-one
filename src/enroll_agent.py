@@ -188,9 +188,15 @@ def serve(controller_id=None):
         print(json.dumps({"ok":False,"error":"operation_denied"}))
         return 2
 
-def owner_approves(command, *, title="YAS Control One"):
-    # Never let unattended/headless targets approve commands.
+def owner_approves(command, *, title="YAS Control One", pairing=False):
+    # Never let unattended/headless targets approve commands. A pairing
+    # decision must leave sanitized evidence before an SSH key is installed.
+    def note(outcome, detail="NONE"):
+        if pairing:
+            import pairing_audit
+            pairing_audit.emit("CONSENT", outcome, detail)
     if not isinstance(command,str) or not command or len(command)>650:
+        note("MALFORMED_PROMPT")
         return False
     if sys.platform=="linux":
         if not shutil.which("zenity") or not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
@@ -201,10 +207,17 @@ def owner_approves(command, *, title="YAS Control One"):
             r=subprocess.run(["zenity","--question","--title=YAS Control One | Device Consent",
                  "--text="+message,"--ok-label=Allow Once","--cancel-label=Deny",
                  "--timeout=35"],stdin=subprocess.DEVNULL,capture_output=True,timeout=43)
-            return r.returncode==0
-        except (OSError,subprocess.TimeoutExpired):
+            approved = r.returncode==0
+            note("ALLOW_ONCE" if approved else "DENY")
+            return approved
+        except subprocess.TimeoutExpired:
+            note("OS_TIMEOUT")
+            return False
+        except OSError:
+            note("SCRIPT_ERROR", "OSASCRIPT_NONZERO")
             return False
     if sys.platform!="darwin":
+        note("DENY")
         return False
     script=('on run argv\ntry\n'
       'activate\n'
@@ -212,12 +225,28 @@ def owner_approves(command, *, title="YAS Control One"):
       'buttons {"Deny", "Allow Once"} default button "Deny" cancel button "Deny" giving up after 35\n'
       'if gave up of response then return "DENIED"\n'
       'if button returned of response is "Allow Once" then return "ALLOW"\n'
-      'on error\nreturn "DENIED"\nend try\nend run')
+      'on error errMessage number errNumber\nreturn "ERROR:" & (errNumber as string)\nend try\nend run')
     try:
         r=subprocess.run(["/usr/bin/osascript","-e",script,command],
                          stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=43)
-        return r.returncode==0 and r.stdout.strip()=="ALLOW"
-    except (OSError,subprocess.TimeoutExpired):
+        reply=r.stdout.strip()
+        approved=(r.returncode==0 and reply=="ALLOW")
+        if approved:
+            note("ALLOW_ONCE")
+        elif r.returncode!=0:
+            note("SCRIPT_ERROR","OSASCRIPT_NONZERO")
+        elif reply=="DENIED":
+            note("DENY")
+        elif reply.startswith("ERROR:"):
+            note("SCRIPT_ERROR","APPLE_SCRIPT_ERROR")
+        else:
+            note("BAD_RESPONSE","INVALID_DIALOG_RESULT")
+        return approved
+    except subprocess.TimeoutExpired:
+        note("OS_TIMEOUT","OSASCRIPT_TIMEOUT")
+        return False
+    except OSError:
+        note("SCRIPT_ERROR","OSASCRIPT_NONZERO")
         return False
 
 def worker_once():
@@ -492,7 +521,10 @@ def invite(name, *, duration=180):
         completed=False
         attempts=0
         def do_POST(self):
+            import pairing_audit
             Handler.attempts+=1
+            verified_request=False
+            phase="REQUEST"
             try:
                 if Handler.completed or Handler.attempts>8 or self.path!="/yas-enroll" or not _source_allowed(self.client_address[0]):
                     raise ValueError("invalid_enroll_request")
@@ -505,15 +537,37 @@ def invite(name, *, duration=180):
                     raise ValueError("unauthorized")
                 pub=data["pubkey"].strip()
                 if not PUB_RE.fullmatch(pub):raise ValueError("invalid_key")
+                verified_request=True
+                pairing_audit.emit("REQUEST", "VALIDATED")
+                phase="CONSENT"
                 display=("Pair a new AI controller?\n\nFrom Tailscale "+self.client_address[0]+
                          "\n\nSSH public key:\n"+pub[:115]+
                          "\n\nThis grants command requests ONLY; every execution needs Allow Once.")
-                if not owner_approves(display):
+                pairing_audit.emit("CONSENT","PROMPT_SHOWN")
+                if not owner_approves(display,pairing=True):
                     raise ValueError("owner_denied")
+                phase="AUTHORIZATION"
+                pairing_audit.emit("AUTHORIZATION","VALIDATED")
                 response=_authorize_controller(pub,self.client_address[0],name)
                 Handler.completed=True
+                # Once authorized, never downgrade an authenticated success
+                # to 403 because a nonessential diagnostic write failed.
+                try: pairing_audit.emit("AUTHORIZATION","AUTHORIZED")
+                except (OSError, ValueError): pass
                 self.send_response(200)
-            except (ValueError,KeyError,TypeError,OSError):
+            except (ValueError,KeyError,TypeError,OSError) as exc:
+                if verified_request:
+                    reason="OWNER_NOT_APPROVED" if phase=="CONSENT" else (
+                        "WORKER_INSTALL_FAILURE" if str(exc) in (
+                            "user_agent_start_failed","user_agent_not_active"
+                        ) else "AGENT_CONFIG_FAILURE" if str(exc) in (
+                            "device_identity_conflict","unsafe_agent_dir",
+                            "unsafe_agent_file"
+                        ) else "UNEXPECTED_AUTH_ERROR" if phase=="AUTHORIZATION"
+                        else "UNEXPECTED_HTTP_ERROR"
+                    )
+                    try: pairing_audit.emit("RESPONSE","PAIRING_FAILED",reason)
+                    except (OSError,ValueError): pass
                 response={"ok":False,"error":"pairing_denied"}
                 self.send_response(403)
             raw=json.dumps(response).encode()

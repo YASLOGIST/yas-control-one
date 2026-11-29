@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 PROTOCOL = "2025-11-25"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,249}\Z")
@@ -605,6 +605,9 @@ def cli():
     sub.add_parser("mcp")
     sub.add_parser("version")
     sub.add_parser("config")
+    pairing_audit = sub.add_parser("pairing-audit", help="Review local, sanitized consent and enrollment evidence")
+    pairing_audit.add_argument("--limit", type=int, default=25)
+    sub.add_parser("consent-check", help="Test local owner-approval GUI without pairing or changing permissions")
     invite = sub.add_parser("invite", help="On target Mac: generate short-lived, consent-gated Tailscale pairing invitation")
     invite.add_argument("--name", required=True)
     invite.add_argument("--seconds", type=int, default=180)
@@ -658,6 +661,23 @@ def cli():
     if args.action == "invite":
         from enroll_agent import invite as issue_invitation
         if not issue_invitation(args.name, duration=args.seconds):
+            sys.exit(2)
+        return
+    if args.action == "pairing-audit":
+        from pairing_audit import recent
+        print(json.dumps(recent(args.limit), indent=2, ensure_ascii=False))
+        return
+    if args.action == "consent-check":
+        from enroll_agent import owner_approves
+        allowed = owner_approves(
+            "YAS CONTROL ONE CONSENT DIAGNOSTIC ONLY.\n"
+            "No device key, program, command or permission is changed.\n"
+            "Press Allow Once only if this test dialog is visible.",
+            pairing=True)
+        print(json.dumps({"diagnostic": "local_gui_only",
+                          "state": "ALLOW_ONCE" if allowed else "DENIED_OR_ERROR",
+                          "pairing_complete": False}))
+        if not allowed:
             sys.exit(2)
         return
     if args.action == "enroll":

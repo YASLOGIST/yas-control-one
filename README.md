@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.8.1
+# YAS Control One Portable v0.8.2
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -57,6 +57,31 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 ```
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
+
+## v0.8.2 — Evidence-backed consent diagnostics
+
+On the target Mac, run \`yasctl pairing-audit\` to inspect the last
+25 *sanitized* records from its private mode-0600
+\`pairing-audit.jsonl\` file. The log includes stage, reason code and Unix
+timestamp, but **never** an invitation token, full public key, command,
+host address or raw AppleScript stdout/stderr.
+
+Run \`yasctl consent-check\` locally to exercise exactly the same
+foreground owner-dialog code as a pairing request, **without changing**
+SSH keys, agents or privileges. This does not count as approving pairing.
+Actual pairing still requires a separate Allow Once prompt.
+
+An enrollment now records validation, owner consent outcome, authorization
+start and authorization result separately. Thus \`ALLOW_ONCE\` followed
+by \`WORKER_INSTALL_FAILURE\` proves the owner clicked successfully but the
+agent installation failed. \`OS_TIMEOUT\`, \`DENY\`, \`SCRIPT_ERROR\`
+and \`BAD_RESPONSE\` distinguish UI failures without exposing secrets.
+
+The server still returns a generic rejection to an untrusted HTTP
+caller. If the private audit cannot record an approval, authorization is
+**denied** rather than proceeding silently. Existing legacy SSH
+restrictions, command-scoped approval and fallback iMac agent remain
+unchanged.
 
 ## v0.8.1 — Foreground macOS owner-approval dialogs
 

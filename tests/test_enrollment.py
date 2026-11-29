@@ -176,6 +176,10 @@ class EnrollmentTests(unittest.TestCase):
             stack.enter_context(patch.object(agent,"_source_allowed",
                                               side_effect=lambda ip:ip=="127.0.0.1"))
             consent=stack.enter_context(patch.object(agent,"owner_approves",return_value=True))
+            # HTTP-flow test isolates remote I/O; private evidence persistence
+            # is verified separately against a real mode-0600 filesystem.
+            import pairing_audit
+            events=stack.enter_context(patch.object(pairing_audit,"emit"))
             installer=stack.enter_context(patch.object(agent,"_authorize_controller",
                  return_value={"ok":True,"device":"testmac","restriction":"forced_ssh_only",
                                "owner_approved":True}))
@@ -210,6 +214,9 @@ class EnrollmentTests(unittest.TestCase):
             self.assertFalse(thread.is_alive(),"temporary_listener_closed_after_pairing")
             self.assertEqual(outcome,[True])
             consent.assert_called_once()
+            events.assert_any_call("REQUEST","VALIDATED")
+            events.assert_any_call("CONSENT","PROMPT_SHOWN")
+            events.assert_any_call("AUTHORIZATION","AUTHORIZED")
             installer.assert_called_once_with(public_key,"127.0.0.1","testmac")
 
     def test_authorization_never_for_non_tailnet_ip(self):
