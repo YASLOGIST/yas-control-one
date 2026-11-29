@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.7.0
+# YAS Control One Portable v0.8.0
 
 One install, one standard tool interface, explicit consent for all actions.
 
@@ -57,6 +57,43 @@ yasctl ask "Inspect the local environment" --provider openai-compatible --model 
 ```
 
 This is optional; do not upload or commit API keys. Avoid feeding sensitive command outputs to cloud providers without reviewing their handling policies.
+
+## v0.8.0 — Explicit user-level app, process and terminal controls
+
+Typed actions reduce shell ambiguity and provide **observable receipts**:
+
+\`\`\`sh
+yasctl capabilities local
+yasctl action local '{"kind":"system.inspect"}'
+yasctl action local '{"kind":"process.list","limit":20}'
+yasctl action DEVICE '{"kind":"app.launch","app_id":"com.apple.Safari"}'
+yasctl action DEVICE '{"kind":"app.quit","app_id":"com.apple.Safari"}'
+yasctl action DEVICE '{"kind":"process.terminate","pid":1234,"expected":"AppName"}'
+yasctl action DEVICE '{"kind":"terminal.argv","argv":["/usr/bin/id"]}'
+yasctl action DEVICE '{"kind":"terminal.argv","argv":["/usr/bin/ls","-la"]}' --no-wait
+\`\`\`
+
+**Scope and protections:** Every action needs owner approval on the
+executing device; a remote operation is only PENDING until the owner
+accepts and the controller retrieves a DONE receipt. The target worker
+does not run a shell for typed operations: argument arrays are passed
+directly to the OS. Process TERM signals require a matching current-user
+UID and expected executable name; they **never confer root access**.
+Application launch/quit replies explicitly distinguish OS *dispatch*
+from confirmed application lifecycle. There is no unconditional OS/TCC
+permissions grant, no new privileged helper, no new remote SSH shell.
+
+The local Ollama/OpenAI-compatible AI tool router prefers the new
+\`yas_typed_action\` for determinism and checks \`state\`, \`exit_code\`,
+and \`verification\` before describing outcomes. The unified MCP gateway
+exposes \`fleet_yas_structured_action\` only in full mode; read-only
+clients may inspect \`fleet_yas_device_capabilities\`.
+
+Current platform scope: macOS and graphical Linux as consent-gated SSH
+*targets*; Windows can use the portable controller and local read-only
+or user-level argv actions with interactive Terminal approval. macOS
+bundle-id app control is most fully supported. Physical new-device pairing
+and permission prompts remain separate acceptance gates.
 
 ## v0.7.0 — Two-sided, audited device unpairing
 

@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 PROTOCOL = "2025-11-25"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,249}\Z")
@@ -214,6 +214,37 @@ def submit(device, command):
     return result
 
 
+def action_capabilities(device="local"):
+    import structured_actions
+    if device == "local":
+        return {"ok": True, "device": "local", **structured_actions.capabilities()}
+    return device_request(device, "yas-one capabilities")
+
+
+def submit_action(device, action):
+    import structured_actions
+    item = structured_actions.validate(action)
+    if device == "local":
+        if not consent_local(structured_actions.approval_text(item)):
+            return {"ok": False, "device": "local", "state": "DENIED",
+                    "approval": "OWNER_REQUIRED", "kind": item["kind"]}
+        outcome = structured_actions.execute(item)
+        return {"ok": outcome["completed"], "device": "local",
+                "state": "DONE", "kind": item["kind"],
+                "exit_code": outcome["exit_code"], "action_result": outcome,
+                "verification": outcome["verification"]}
+    ticket = uuid.uuid4().hex
+    payload = {"id": ticket, "action": item}
+    encoded = base64.urlsafe_b64encode(json.dumps(
+        payload, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+    if len(encoded) > 4096:
+        raise ValueError("action_request_too_large")
+    result = device_request(device, "yas-one action " + encoded)
+    if result.get("id") != ticket or result.get("state") != "PENDING":
+        raise ValueError("remote_action_not_acknowledged")
+    return result
+
+
 def poll(device, ticket):
     if device == "local" or not isinstance(ticket, str) or not ID.fullmatch(ticket):
         raise ValueError("invalid_ticket")
@@ -294,6 +325,17 @@ def mcp_tools():
     device = {"type": "string", "description": "local or a previously paired device name"}
     cmd = {"type": "string", "maxLength": BUDGET}
     ticket = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+    operation = {"type": "object", "properties": {
+        "kind": {"type": "string", "enum": [
+            "system.inspect", "process.list", "process.terminate",
+            "app.launch", "app.quit", "terminal.argv"
+        ]},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 80},
+        "pid": {"type": "integer", "minimum": 2},
+        "expected": {"type": "string"},
+        "app_id": {"type": "string"},
+        "argv": {"type": "array", "items": {"type": "string"}, "maxItems": 18}
+    }, "required": ["kind"], "additionalProperties": False}
     return [
         {"name": "yas_devices", "description": "List connected local/SSH-paired devices (not an execution proof)",
          "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -310,6 +352,17 @@ def mcp_tools():
          "inputSchema": {"type": "object", "properties": {"device": device},
                          "required": ["device"], "additionalProperties": False},
          "annotations": {"readOnlyHint": True}},
+        {"name": "yas_device_capabilities",
+         "description": "Identify available structured user-level controls and required owner approval on an actual device.",
+         "inputSchema": {"type": "object", "properties": {"device": device},
+                         "required": ["device"], "additionalProperties": False},
+         "annotations": {"readOnlyHint": True}},
+        {"name": "yas_structured_action",
+         "description": "Request a typed terminal argv, process or app action with per-task owner approval. Remote returns PENDING until the target approves and receipt is fetched. Do not equate dispatch with OS-confirmed completion.",
+         "inputSchema": {"type": "object",
+                         "properties": {"device": device, "action": operation},
+                         "required": ["device", "action"], "additionalProperties": False},
+         "annotations": {"readOnlyHint": False, "destructiveHint": True}},
         {"name": "yas_request_unpair",
          "description": "Destructive owner-requested revocation. Target owner must explicitly approve. Never treat UNCONFIRMED as success.",
          "inputSchema": {"type": "object", "properties": {"device": device},
@@ -344,6 +397,10 @@ def rpc(message):
                 value = submit(args["device"], args["command"])
             elif name == "yas_command_result" and set(args) == {"device", "ticket"}:
                 value = poll(args["device"], args["ticket"])
+            elif name == "yas_device_capabilities" and set(args) == {"device"}:
+                value = action_capabilities(args["device"])
+            elif name == "yas_structured_action" and set(args) == {"device", "action"}:
+                value = submit_action(args["device"], args["action"])
             elif name == "yas_request_unpair" and set(args) == {"device"}:
                 from revocation_client import unpair
                 if not consent_local("REVOKE REMOTE CONTROLLER ACCESS to "+str(args["device"])):
@@ -359,7 +416,8 @@ def rpc(message):
             else:
                 raise ValueError("unknown_or_invalid_tool")
             result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}],
-                      "isError": bool(name == "yas_request_unpair" and value.get("ok") is False)}
+                      "isError": bool(name in ("yas_request_unpair", "yas_structured_action")
+                                      and value.get("ok") is False)}
         else:
             return {"jsonrpc": "2.0", "id": ident,
                     "error": {"code": -32601, "message": "method_not_found"}}
@@ -419,13 +477,40 @@ def ask_ai(prompt, *, model, provider, endpoint=None, key_env="OPENAI_API_KEY", 
             }
         }
     }]
+    tools.append({
+        "type": "function", "function": {
+            "name": "yas_typed_action",
+            "description": (
+                "Prefer this structured, non-shell user-level API for system info, "
+                "process inspection, signal, app launch/quit and argument-based commands. "
+                "Requires owner approval on each local or target device. "
+                "Do not claim success from PENDING or mere dispatch."
+            ),
+            "parameters": {
+                "type": "object", "properties": {
+                    "device": {"type": "string"},
+                    "action": {"type": "object", "properties": {
+                        "kind": {"type": "string", "enum": [
+                            "system.inspect", "process.list", "process.terminate",
+                            "app.launch", "app.quit", "terminal.argv"]},
+                        "limit": {"type": "integer"}, "pid": {"type": "integer"},
+                        "expected": {"type": "string"}, "app_id": {"type": "string"},
+                        "argv": {"type": "array", "items": {"type": "string"}}
+                    }, "required": ["kind"], "additionalProperties": False}
+                }, "required": ["device", "action"], "additionalProperties": False
+            }
+        }
+    })
     messages = [
         {"role": "system", "content": (
             "You are YAS Control One. Available devices: " +
             ", ".join(d["device"] for d in list_devices()) + ". " +
-            "Propose a command only when needed. State every action truthfully. "
-            "A command is NOT executed until the tool reports state DONE. "
-            "Owner approval and device-local consent are mandatory; never ask to bypass them."
+            "Prefer yas_typed_action over shell for observable, structured operations. "
+            "State every action truthfully. DONE means the operation returned, not "
+            "necessarily OS success; inspect exit_code and verification. "
+            "PENDING, DENIED, EXPIRED and UNCONFIRMED are not success. "
+            "Launch/quit/signal dispatch is not proof the app exited or launched. "
+            "Owner approval and device-local consent are mandatory; never bypass them."
         )},
         {"role": "user", "content": prompt}
     ]
@@ -464,12 +549,21 @@ def ask_ai(prompt, *, model, provider, endpoint=None, key_env="OPENAI_API_KEY", 
             raw = fn.get("arguments")
             try:
                 arg = json.loads(raw) if isinstance(raw, str) else raw
-                if name != "yas_execute" or not isinstance(arg, dict) or set(arg) != {"device", "command"}:
+                if not isinstance(arg, dict) or not isinstance(arg.get("device"), str):
                     raise ValueError("invalid_tool_call")
                 device = arg["device"]
-                command = arg["command"]
-                print("AI proposes on " + str(device) + ": " + str(command), flush=True)
-                outcome = submit(device, command)
+                if name == "yas_execute" and set(arg) == {"device", "command"}:
+                    command = arg["command"]
+                    print("AI proposes command on " + device + ": " + str(command), flush=True)
+                    outcome = submit(device, command)
+                elif name == "yas_typed_action" and set(arg) == {"device", "action"}:
+                    import structured_actions
+                    task = structured_actions.validate(arg["action"])
+                    print("AI proposes typed operation on " + device + ": " +
+                          structured_actions.approval_text(task), flush=True)
+                    outcome = submit_action(device, task)
+                else:
+                    raise ValueError("invalid_tool_call")
                 if device != "local" and outcome.get("state") == "PENDING":
                     print("Approval required on " + device + "; awaiting final result.", flush=True)
                     outcome = wait(device, outcome["id"])
@@ -537,6 +631,12 @@ def cli():
     run.add_argument("--no-wait", action="store_true")
     status = sub.add_parser("status")
     status.add_argument("device")
+    caps = sub.add_parser("capabilities", help="Read structured controls available on a device")
+    caps.add_argument("device", nargs="?", default="local")
+    action = sub.add_parser("action", help="Request a typed JSON operation with owner consent")
+    action.add_argument("device")
+    action.add_argument("json_request", help='e.g. {"kind":"app.launch","app_id":"com.apple.Safari"}')
+    action.add_argument("--no-wait", action="store_true")
     unpair = sub.add_parser("unpair", help="Revoke controller key on target with physical owner approval")
     unpair.add_argument("device")
     unpair.add_argument("--status", action="store_true", help="Read local revocation state without a network call")
@@ -578,6 +678,17 @@ def cli():
         obj = submit(args.device, args.command)
         print(json.dumps(obj, indent=2, ensure_ascii=False), flush=True)
         if args.device != "local" and not args.no_wait:
+            obj = wait(args.device, obj["id"])
+    elif args.action == "capabilities":
+        obj = action_capabilities(args.device)
+    elif args.action == "action":
+        try:
+            task = json.loads(args.json_request)
+        except (TypeError, ValueError):
+            raise ValueError("invalid_action_json")
+        obj = submit_action(args.device, task)
+        print(json.dumps(obj, indent=2, ensure_ascii=False), flush=True)
+        if args.device != "local" and not args.no_wait and obj.get("state") == "PENDING":
             obj = wait(args.device, obj["id"])
     elif args.action == "result":
         obj = poll(args.device, args.ticket)
