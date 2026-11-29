@@ -1,4 +1,4 @@
-# YAS Control One Portable v0.6.0
+# YAS Control One Portable v0.6.2
 
 One install, one standard tool interface, explicit consent for all actions.
 

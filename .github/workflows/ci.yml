@@ -26,6 +26,10 @@ jobs:
         run: |
           python -m zipapp src -o yasctl-source-check.pyz -p python3 --compress
           python -c "import subprocess,sys; output=subprocess.check_output([sys.executable,'yasctl-source-check.pyz','enroll','--help'],text=True); assert '--stdin' in output"
+      - name: Published archive matches current source
+        run: |
+          python -c "import subprocess,sys; output=subprocess.check_output([sys.executable,'yasctl.pyz','enroll','--help'],text=True); assert '--stdin' in output"
+          python -c "import pathlib,subprocess,sys; source=pathlib.Path('src/__main__.py').read_text(); assert 'VERSION = \"0.6.2\"' in source; result=subprocess.check_output([sys.executable,'yasctl.pyz','version'],text=True); assert '0.6.2' in result"
       - name: Portable artifact starts
         run: python yasctl.pyz version
       - name: Portable MCP tools
