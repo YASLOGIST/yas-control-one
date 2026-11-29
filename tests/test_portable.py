@@ -14,7 +14,7 @@ spec.loader.exec_module(yas)
 class PortableTests(unittest.TestCase):
     def test_version_registry(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"YASCTL_CONFIG_DIR": tmp}):
-            self.assertEqual(yas.VERSION, "0.6.3")
+            self.assertEqual(yas.VERSION, "0.7.0")
             self.assertEqual(yas.list_devices()[0]["device"], "local")
 
     def test_secret_pairing_invitation_through_stdin(self):
@@ -49,7 +49,7 @@ class PortableTests(unittest.TestCase):
         self.assertEqual(r["result"]["serverInfo"]["name"], "yas-control-one-portable")
         t = yas.rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         self.assertEqual([x["name"] for x in t["result"]["tools"]],
-                         ["yas_devices","yas_submit_command","yas_command_result","yas_device_status"])
+                         ["yas_devices","yas_submit_command","yas_command_result","yas_device_status","yas_request_unpair"])
 
     def test_default_local_denied_and_never_executed(self):
         request={"jsonrpc":"2.0","id":3,"method":"tools/call",
