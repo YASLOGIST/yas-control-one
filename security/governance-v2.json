@@ -1,0 +1,50 @@
+{
+  "version": "2.0",
+  "project": "YASLOGIST/yas-control-one",
+  "profile": "critical",
+  "mode": "shadow",
+  "evidence_status": "unverified",
+  "release_authorized": false,
+  "layers": {
+    "security_rules": [
+      "default deny; least privilege; project isolation",
+      "signed supply chain; pinned dependencies; no plaintext secrets",
+      "runtime monitoring; bounded containment; rollback"
+    ],
+    "login_rules": [
+      "phishing-resistant privileged identity where supported",
+      "server-side or local trusted authorization; scoped revocable sessions",
+      "independent recovery; step-up for sensitive actions"
+    ],
+    "data_rules": [
+      "classify and minimize data; separate project keys",
+      "encryption, consent and provenance as applicable",
+      "retention, tested recovery and access auditing"
+    ],
+    "threat_map": [
+      {
+        "hypothesis": "remote command abuse",
+        "status": "unverified",
+        "owner": "project maintainer"
+      },
+      {
+        "hypothesis": "session theft",
+        "status": "unverified",
+        "owner": "project maintainer"
+      },
+      {
+        "hypothesis": "installer substitution",
+        "status": "unverified",
+        "owner": "project maintainer"
+      }
+    ],
+    "launch_checklist": [
+      "explicit owner authorization",
+      "revocation and command boundaries",
+      "installer signature and rollback",
+      "SAST/SCA/secret scan where applicable",
+      "exact artifact digest, independently signed evidence, protected promotion",
+      "no unresolved critical or high findings; verified rollback"
+    ]
+  }
+}

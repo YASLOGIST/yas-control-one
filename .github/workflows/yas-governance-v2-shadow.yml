@@ -1,0 +1,19 @@
+name: YAS governance V2 shadow
+on:
+  pull_request:
+    paths:
+      - 'security/**'
+      - 'SECURITY.md'
+      - '.github/workflows/yas-governance-v2-shadow.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shadow-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 security/check_shadow.py
